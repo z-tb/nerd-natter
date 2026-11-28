@@ -4,6 +4,9 @@ import os
 import stat
 import tempfile
 
+# Never read the state folder of a service that happens to be running on this machine
+os.environ.setdefault("NN_STATE_DIR", tempfile.mkdtemp(prefix="nn-test-state-"))
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 

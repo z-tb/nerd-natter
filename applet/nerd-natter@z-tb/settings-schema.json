@@ -62,6 +62,8 @@
                 "run-mode",
                 "nn-args",
                 "live-text",
+                "default-mode",
+                "remap-key",
                 "keycodes",
                 "capture-key",
                 "beep-lead-ms",
@@ -189,11 +191,28 @@
         "description": "Show words as I speak",
         "tooltip": "Off (recommended): your words appear in one go when you finish a sentence, which keeps the screen steady. On: words appear while you are still talking, but the text can flicker as the computer changes its mind."
     },
+    "default-mode": {
+        "type": "combobox",
+        "default": "auto",
+        "description": "How words are typed to begin with",
+        "tooltip": "Automatic (recommended): normal sentences in most windows, and terminal commands (so 'slash' types /) when you are in a terminal. If you mostly dictate commands in a window that is not recognised as a terminal, such as the terminal inside VS Code, pick 'Always as terminal commands'. You can also pick this from the menu when you left-click the icon, and say 'text mode', 'command mode' or 'automatic mode' at any time.",
+        "options": {
+            "Follow the window (automatic)": "auto",
+            "Always as terminal commands": "command",
+            "Always as normal text": "text"
+        }
+    },
+    "remap-key": {
+        "type": "switch",
+        "default": false,
+        "description": "Stop other programs reacting to the key",
+        "tooltip": "Some programs, VS Code for one, react when you let go of the push-to-talk key, for example by opening a context menu. Turn this on and the key sends a harmless F13 while Nerd Natter is running, which nothing reacts to. It goes back to normal when you stop Nerd Natter. Press 'Apply changes now' to use the new choice."
+    },
     "keycodes": {
         "type": "entry",
         "default": "135",
         "description": "Nerd Natter key",
-        "tooltip": "The number that identifies the key you hold to talk. 135 is the Menu key, the one next to the right Ctrl on many keyboards. You do not need to know the numbers: press the Choose key button below and tap the key you want."
+        "tooltip": "The key you hold to talk. 135 is the Menu key, the one next to the right Ctrl on many keyboards. You can add Shift, Control, Alt or Super in front, for example Shift+135 or Control+Alt+135. You do not need to know the numbers: press the Choose key button below and press the key (or combination) you want."
     },
     "autostart-service": {
         "type": "switch",
@@ -211,7 +230,7 @@
         "type": "button",
         "description": "Choose key",
         "callback": "_captureKey",
-        "tooltip": "Click this, then press the key you want to talk with. Its number is filled in for you. Press Escape to cancel. Avoid keys like Shift, Ctrl and Alt, they are used in too many shortcuts."
+        "tooltip": "Click this, then press the key you want to talk with. Hold Shift, Control, Alt or Super while you press it if you want a combination, for example Control and Menu. It is filled in for you. Press Escape to cancel."
     },
     "beep-lead-ms": {
         "type": "spinbutton",
@@ -263,5 +282,9 @@
             "In a Python virtual environment (no Docker needed)": "venv"
         },
         "tooltip": "Docker keeps everything in a sealed container. The Python option keeps it in a private folder instead, and does not need Docker. Both work the same once running. Changing this needs a restart of the service, and the Python option needs the setup step from install.sh."
+    },
+    "hands-free-saved": {
+        "type": "generic",
+        "default": false
     }
 }
