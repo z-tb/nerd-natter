@@ -57,7 +57,8 @@ stop sounds, a hands-free mode (toggle), and typing rules that make dictating sh
 3. Right-click your panel, choose Applets, find "Nerd Natter" and add it. (Not listed?
    Press Alt+F2, type r, press Enter, and look again.)
 4. Right-click the new icon and choose Start service. The first start takes a little while.
-5. Click in any text box, hold the Menu key (the one next to the right Ctrl), and talk.
+5. Click in any text box, hold the Menu key (the one next to the right Ctrl), and talk. Prefer a
+   combination such as Control+Menu or Shift+Menu? See "Choosing the key" below.
 
 Already have nerd-dictation or a model downloaded? Say so and nothing is downloaded twice:
 
@@ -105,8 +106,16 @@ installer again.
 
 **PTT mode** (the normal way): hold the key, talk, let go.
 
-**Hands-free mode:** left-click the panel icon. The key becomes a mode toggle: press once to start
-dictating, press again to stop. Click the icon again to go back to PTT mode.
+**Hands-free mode:** left-click the panel icon and pick "Hands-free". The key becomes a mode
+toggle: press once to start dictating, press again to stop. Pick "Push-to-talk" in the same menu
+to go back. Nerd Natter remembers your choice after a restart.
+
+**The left-click menu** also lets you pick how words are typed: Automatic (terminal commands in
+a terminal, normal text elsewhere), Terminal commands, or Normal text. A dot shows what is
+selected. Your pick is saved, so it is still there after you restart the service, log out or
+reboot. It is the same setting as "How words are typed to begin with" in Configure. Saying
+"command mode", "text mode" or "automatic mode" does the same thing: the panel applet notices
+and saves it, so it also lasts. (The applet has to be running for a spoken switch to be saved.)
 
 **The panel icon** always shows what is happening. Grey means idle. Colour means the
 microphone is on. An amber dot means hands-free is ready, a red dot means you are dictating
@@ -124,7 +133,7 @@ pair means it stopped. Wait for the first sound before you speak, because the mi
 opens a moment after it. You can change that wait, the volume (it does not follow your main
 volume), and the sounds themselves in Configure.
 
-**Right-click the icon** for Hands-free mode, a reminder tick, Start, Stop and Restart
+**Right-click the icon** for a hands-free switch, a reminder tick, Start, Stop and Restart
 service, Rebuild image and restart, the service and key watcher logs, Help and website, Edit my own rules, Edit nn-config.py, and
 Cinnamon's own About, Configure and Remove.
 
@@ -163,6 +172,20 @@ If you would rather do it yourself, `xmodmap -e 'keycode 135 = F13'` does the sa
 you log out or the keyboard map is reset.
 
 
+## Choosing the key
+
+Open Configure and press **Choose key**, then press the key you want. To use a combination, hold
+the modifier keys first (Shift, Control, Alt or Super) and press the main key while holding them,
+for example Control+Menu. The setting then reads `Control+135`. You can also type it by hand in
+the "Nerd Natter key" box or in `NN_KEYCODES`: `Shift+135`, `Control+Shift+135`, `Alt+135`.
+
+- Only that exact combination starts dictation. Shift, Control and Alt keep working for
+  everything else, and a plain Menu press does nothing if you chose Control+Menu.
+- Once dictation has started, only the main key has to stay held. You can let go of the modifiers.
+- Choose a combination your other programs do not already use. If one does, the watcher log
+  says "could not grab keycode".
+- A key on its own (no modifiers) works as it always did, even if Shift or Control is held.
+
 ## If it feels slow or misses your first words
 
 **Pressing:** you wait for the start sound (about 0.35 seconds by default), then the
@@ -188,10 +211,12 @@ If you press the key while the model is still loading, you get a notice. Wait a 
 This file decides how your words are typed.
 
 **In normal text,** say "comma", "period", "question mark", "exclamation point", "colon" or
-"semicolon" for the symbol. Say "literal comma" to type the word itself.
+"semicolon" for the symbol, or "tab key" for a real Tab. Say "literal comma" to type the word
+itself.
 
 **In a terminal,** it switches to command mode:
 
+- Say "tab" to press the Tab key, handy for shell completion: "ls tab".
 - Spoken letters join into a word: "e t c" types `etc`, "c d" types `cd`.
 - "slash" or "dot" right after a command starts a path: "ls slash etc" types `ls /etc`. After
   a path word it joins: "etc slash hosts" types `etc/hosts`, "file dot txt" types `file.txt`.
@@ -249,7 +274,7 @@ every setting in use.
 | `NERD_DIR` | the folder containing the nerd-dictation file |
 | `MODEL_DIR` | the speech model folder (it contains a folder called `conf`) |
 | `NN_CONFIG` | the typing rules file |
-| `NN_KEYCODES` | the key (135 is Menu) |
+| `NN_KEYCODES` | the key (135 is Menu). Add modifiers with `+`: `Shift+135`, `Control+135`, `Control+Shift+135`, `Alt+135` (Shift, Control or Ctrl, Alt, Super). Only that exact combination starts dictation |
 | `NN_LIVE` | 1 to show words while speaking, 0 for calm |
 | `NN_REMAP_KEY` | `F13` to make the push-to-talk key send F13 while Nerd Natter runs (see above), empty to leave it alone |
 | `NN_DEFAULT_MODE` | how words are typed to begin with: `auto` (follow the window), `command` (always terminal commands) or `text` (always normal text) |
@@ -277,7 +302,7 @@ You never need it if you use the applet, but it is there.
     ./nn-ctl setup-venv                 (re)create the Python environment
     ./nn-ctl build                      (re)build the Docker image
     ./nn-ctl rules                       create and print the path of your own typing rules file
-    ./nn-ctl capture-key                tap a key and it prints its number
+    ./nn-ctl capture-key                press a key (or a combination such as Control+Shift+Menu) and it prints the setting for it
 
 The Makefile wraps the same things:
 

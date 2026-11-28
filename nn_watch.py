@@ -26,11 +26,12 @@ Usage:
                           ping, handsfree on|off|toggle)
 
 Environment:
-  NN_SOCKET, NN_KEYCODES, NN_REMAP_KEY (comma separated, default 135 = Menu alone),
+  NN_SOCKET, NN_KEYCODES (default 135 = Menu alone), NN_REMAP_KEY,
   NN_RELEASE_DELAY (0.3 s grace after release so trailing words are caught)
 
-Avoid modifier keys (Alt/Ctrl/Shift) in NN_KEYCODES: a grab on them would break
-every shortcut that uses them, and they stay held while dictated text is typed.
+NN_KEYCODES can hold modifiers: Shift+135, Control+Menu, Control+Shift+135. Only that
+exact combination starts dictation, so Shift, Ctrl and Alt keep working for everything else.
+The modifiers are not needed to keep talking: once started, only the main key has to stay held.
 """
 import argparse
 import os
@@ -46,7 +47,45 @@ import time
 
 SOCKET = os.environ.get("NN_SOCKET") or os.path.join(
     os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "nerd-natter", "control.sock")
-KEYS = {int(k) for k in os.environ.get("NN_KEYCODES", "135").split(",")}
+# What you press to talk. Examples:  135   Shift+135   Control+Shift+135   Alt+Menu
+# A number is a keycode (see nn-ctl capture-key). Shift, Control (or Ctrl), Alt and Super are
+# the modifiers. Several plain keys, like 135,108, mean "hold all of them together".
+MODIFIER_BITS = {"shift": 1, "control": 4, "ctrl": 4, "alt": 8, "super": 64, "win": 64, "meta": 64}
+MODIFIER_NAMES = (("Control", 4), ("Alt", 8), ("Shift", 1), ("Super", 64))
+KEY_ALIASES = {"menu": 135}
+
+
+def parse_keys(spec):
+    """"Shift+135" -> ({135}, 1). Plain keycodes with no modifier give a mask of None, which
+    means the key works with any modifiers held (the way it always did)."""
+    keys, mask = set(), 0
+    for part in re.split(r"[+,]", spec or ""):
+        part = part.strip().lower()
+        if not part:
+            continue
+        if part in MODIFIER_BITS:
+            mask |= MODIFIER_BITS[part]
+        elif part in KEY_ALIASES:
+            keys.add(KEY_ALIASES[part])
+        elif part.isdigit() and int(part) > 0:
+            keys.add(int(part))
+        else:
+            raise ValueError(f"I do not understand '{part}' in the key setting '{spec}'. Use a key "
+                             "number, with Shift, Control, Alt or Super in front, like Shift+135.")
+    if not keys:
+        raise ValueError(f"the key setting '{spec}' has no key in it, only modifiers")
+    return keys, (mask or None)
+
+
+def describe_keys(keys, mask):
+    names = [n for n, bit in MODIFIER_NAMES if mask and mask & bit]
+    return "+".join(names + [str(k) for k in sorted(keys)])
+
+
+try:
+    KEYS, KEY_MASK = parse_keys(os.environ.get("NN_KEYCODES", "135"))
+except ValueError as e:
+    sys.exit(f"nn_watch: {e}")
 RELEASE_DELAY = float(os.environ.get("NN_RELEASE_DELAY", "0.3"))
 
 EVENT_RE = re.compile(r"EVENT type \d+ \((\w+)\)")
@@ -194,13 +233,17 @@ def run_grab(chord):
         _remap.apply()
     errors = []
     for k in sorted(KEYS):
-        err = error.CatchError(error.BadAccess)
         # Sync keyboard mode: while the grab is active the server queues other keys
         # instead of delivering them to us, so nothing is lost before we ungrab.
-        root.grab_key(k, X.AnyModifier, True, X.GrabModeAsync, X.GrabModeSync, onerror=err)
-        errors.append((k, err))
+        # No modifiers in the setting: the key works whatever else is held. With modifiers the
+        # grab is exact, and repeated for Caps Lock and Num Lock, which would otherwise hide it.
+        masks = [X.AnyModifier] if KEY_MASK is None else [KEY_MASK | extra for extra in (0, X.LockMask, X.Mod2Mask, X.LockMask | X.Mod2Mask)]
+        for m in masks:
+            err = error.CatchError(error.BadAccess)
+            root.grab_key(k, m, True, X.GrabModeAsync, X.GrabModeSync, onerror=err)
+            errors.append((k, err))
     d.sync()
-    bad = [k for k, e in errors if e.get_error()]
+    bad = sorted({k for k, e in errors if e.get_error()})
     if bad:
         sys.exit(f"could not grab keycode(s) {bad}: another program already grabbed them")
 
@@ -262,20 +305,27 @@ def capture_key(timeout=20.0):
         print("could not take the keyboard (another program is holding it)", file=sys.stderr)
         return 2
     end = time.monotonic() + timeout
+    shifts = {50: 1, 62: 1, 37: 4, 105: 4, 64: 8, 108: 8, 133: 64, 134: 64}
+    held_mods = 0
     try:
         while time.monotonic() < end:
             if not d.pending_events():
                 select.select([d.fileno()], [], [], 0.1)
                 continue
             ev = d.next_event()
+            if ev.type == X.KeyRelease and ev.detail in shifts:
+                held_mods &= ~shifts[ev.detail]
+                continue
             if ev.type != X.KeyPress:
                 continue
             if ev.detail == ESCAPE_KEYCODE:
                 return 1
-            if ev.detail in MODIFIER_KEYCODES:
-                print("that is a modifier key, press another", file=sys.stderr, flush=True)
+            if ev.detail in shifts:
+                held_mods |= shifts[ev.detail]   # Shift, Control, Alt or Super: wait for the key itself
                 continue
-            print(ev.detail, flush=True)
+            if ev.detail in MODIFIER_KEYCODES:
+                continue                         # Caps Lock, Num Lock: not useful on their own
+            print(describe_keys({ev.detail}, held_mods or None), flush=True)
             return 0
         return 1
     finally:
@@ -335,7 +385,7 @@ def main():
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
     mode = "observe" if args.observe else "grab"
-    print(f"nn_watch: keycodes {sorted(KEYS)} ({mode}) -> {SOCKET}", file=sys.stderr, flush=True)
+    print(f"nn_watch: keys {describe_keys(KEYS, KEY_MASK)} ({mode}) -> {SOCKET}", file=sys.stderr, flush=True)
     (run_observe if args.observe else run_grab)(chord)
     cleanup()
 

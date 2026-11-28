@@ -39,6 +39,7 @@ PROSE = {
     "period": ".",
     "colon": ":",
     "semicolon": ";",
+    "tab key": "\t",      # a real Tab; plain "tab" stays a word
 }
 
 # --- shell mode -----------------------------------------------------------
@@ -89,6 +90,7 @@ DASHES = [("double dash", "--"), ("double minus", "--"), ("minus", "-"), ("dash"
 # whole words after spoken letters are joined ("p w d" -> "pwd"). Add your own as you
 # find them; this is the main way to teach it your vocabulary.
 FIXES = {
+    "tab": "\t",          # a real Tab key, for shell completion
     "pseudo": "sudo",
     "app get": "apt",
     "system ctl": "systemctl",
@@ -192,6 +194,20 @@ def _read_state():
 
 def _read_forced():
     return _read_state()[0]
+
+
+def _follow_state_file():
+    """The panel menu can change the mode while we run; it does that by writing the same file.
+    A missing file means nobody has said anything yet, so what we have stays."""
+    global _forced
+    try:
+        with open(_state_file()) as f:
+            parts = f.read().split()
+    except OSError:
+        return
+    mode = parts[0] if parts and parts[0] in ("shell", "prose") else None
+    if mode != _forced:
+        _forced = mode
 
 
 def mode_for(window_class, forced, chosen_by="voice"):
@@ -298,7 +314,8 @@ def shell(text):
     text = protect(text, phrases)
     text = join_letters(text)
     for words, fixed in FIXES.items():
-        text = re.sub(r"\b" + words + r"\b", fixed, text)
+        text = re.sub(r"\b" + words + r"\b", lambda m, f=fixed: f, text)
+    text = text.replace("\t", "\x01")   # a real Tab would be eaten by the word splitting below
     for words in COMPOUNDS:
         text = re.sub(r"\b" + words + r"\b", words.replace(" ", "-"), text)
     for words, symbol in DASHES:
@@ -309,6 +326,7 @@ def shell(text):
         pattern = {"both": r"\s*\b%s\b\s*", "next": r"\b%s\b\s*", "prev": r"\s*\b%s\b",
                    "none": r"\b%s\b"}[join] % words
         text = re.sub(pattern, lambda m, s=symbol: s, text)
+    text = re.sub(r"\s*\x01\s*", "\t", text)   # Tab sticks to its neighbours: "ls tab" -> "ls<Tab>"
     return lead + restore(text, phrases) + trail
 
 
@@ -320,6 +338,7 @@ DROP_ALONE = {"the"}
 def nerd_dictation_process(text):
     global _forced
     load_user_rules()               # picks up edits you saved since the last time
+    _follow_state_file()            # and a mode picked from the panel menu
     phrase = text.strip().lower()
     if phrase in MODE_PHRASES:
         _forced = MODE_PHRASES[phrase]

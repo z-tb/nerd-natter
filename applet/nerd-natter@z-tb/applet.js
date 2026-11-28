@@ -5,8 +5,8 @@
 // icon changes the moment the mic really goes hot or cold. If the connection
 // drops the service is down: the icon goes to "offline" and we retry.
 //
-// Left click toggles hands-free mode (in that mode the push-to-talk key toggles
-// dictation instead of being held). Right click has the rest.
+// Left click opens a menu: push-to-talk or hands-free, and how words are typed
+// (automatic, terminal commands or normal text). Right click has the rest.
 
 const Applet = imports.ui.applet;
 const PopupMenu = imports.ui.popupMenu;
@@ -42,6 +42,7 @@ class NnApplet extends Applet.IconApplet {
         this.gen = 0;             // invalidates callbacks of an old connection
         this.retryId = 0;
         this.destroyed = false;
+        this.orientation = orientation;
         this.reminderId = 0;      // timer for the hands-free reminder beep
         this.volumeId = 0;        // debounce timer for the volume preview
         this.configId = 0;        // debounce timer for writing config.env
@@ -57,10 +58,12 @@ class NnApplet extends Applet.IconApplet {
         this.settings = new Settings.AppletSettings(this, metadata.uuid, instanceId);
         for (let [key, prop] of [['model-dir', 'modelDir'], ['nerd-dir', 'nerdDir'], ['run-mode', 'runMode'],
                                  ['nn-config', 'nnConfig'], ['nn-args', 'nnArgs'],
-                                 ['live-text', 'liveText'], ['default-mode', 'defaultMode'], ['remap-key', 'remapKey'], ['keycodes', 'keycodes'],
+                                 ['live-text', 'liveText'], ['remap-key', 'remapKey'], ['keycodes', 'keycodes'],
                                  ['beep-lead-ms', 'beepLeadMs'], ['release-delay-ms', 'releaseDelayMs']])
             this.settings.bind(key, prop, this._queueConfigWrite.bind(this));
+        this.settings.bind('default-mode', 'defaultMode', this._onDefaultModeChanged.bind(this));
         this.settings.bind('autostart-service', 'autostartService');
+        this.settings.bind('hands-free-saved', 'handsfreeSaved');   // your last pick, kept across restarts
         this.settings.bind('sound-enabled', 'soundEnabled', () => { this._updateReminder(); this._updateKeepAwake(); });
         this.settings.bind('keep-awake', 'keepAwake', this._updateKeepAwake.bind(this));
         this.settings.bind('keep-mic-awake', 'keepMicAwake', this._updateKeepAwake.bind(this));
@@ -75,6 +78,7 @@ class NnApplet extends Applet.IconApplet {
         this.settings.bind('reminder-seconds', 'reminderSeconds', this._onReminderChanged.bind(this));
 
         this._buildMenu();
+        this._buildMainMenu();
         this.focusSignal = global.display.connect('notify::focus-window', () => this._queueModeRefresh());
         this._updateUi();
         this._connect();
@@ -94,8 +98,10 @@ class NnApplet extends Applet.IconApplet {
         this.hfItem = new PopupMenu.PopupSwitchMenuItem('Hands-free mode', false);
         this.hfItem.connect('toggled', (item, state) => {
             // setToggleState from a server update must not send a command back
-            if (state !== this.handsfree)
+            if (state !== this.handsfree) {
+                this.handsfreeSaved = state;
                 this._sendCommand('handsfree ' + (state ? 'on' : 'off'));
+            }
         });
         menu.addMenuItem(this.hfItem);
 
@@ -127,9 +133,119 @@ class NnApplet extends Applet.IconApplet {
         this._applet_context_menu.addMenuItem(item);
     }
 
+    // Left click menu. The choices are kept: hands-free or push-to-talk in the applet's own
+    // settings, the typing mode in config.env (NN_DEFAULT_MODE), so both survive a restart.
+    _buildMainMenu() {
+        this.menuManager = new PopupMenu.PopupMenuManager(this);
+        this.mainMenu = new Applet.AppletPopupMenu(this, this.orientation);
+        this.menuManager.addMenu(this.mainMenu);
+        let menu = this.mainMenu;
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('How you talk'));
+        this.talkItems = {};
+        for (let [key, label] of [['ptt', 'Push-to-talk (hold the key while you speak)'],
+                                  ['handsfree', 'Hands-free (press the key to start and stop)']]) {
+            let item = new PopupMenu.PopupMenuItem(label);
+            item.connect('activate', () => this._chooseTalk(key === 'handsfree'));
+            menu.addMenuItem(item);
+            this.talkItems[key] = item;
+        }
+
+        menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem('How words are typed'));
+        this.modeItems = {};
+        for (let [key, label] of [['auto', 'Automatic (terminal commands in a terminal, text elsewhere)'],
+                                  ['command', 'Terminal commands (shell mode)'],
+                                  ['text', 'Normal text']]) {
+            let item = new PopupMenu.PopupMenuItem(label);
+            item.connect('activate', () => this._chooseMode(key));
+            menu.addMenuItem(item);
+            this.modeItems[key] = item;
+        }
+        menu.connect('open-state-changed', (m, open) => {
+            if (open) {
+                this._refreshMode();
+                this._updateMenuMarks();
+            }
+        });
+        this._updateMenuMarks();
+    }
+
     on_applet_clicked(event) {
-        if (this.state !== 'offline')
-            this._sendCommand('handsfree toggle');
+        this.mainMenu.toggle();
+    }
+
+    _mark(item, on) {
+        try {
+            item.setOrnament(PopupMenu.OrnamentType.DOT, on);
+        } catch (e) {
+            try { item.setShowDot(on); } catch (e2) { /* older Cinnamon: no dot, nothing to do */ }
+        }
+    }
+
+    _updateMenuMarks() {
+        if (!this.talkItems)
+            return;
+        this._mark(this.talkItems.ptt, !this.handsfree);
+        this._mark(this.talkItems.handsfree, !!this.handsfree);
+        let mode = this.typing ? (this.typing.by === 'auto' ? 'auto' : this.typing.mode)
+                               : (this.defaultMode || 'auto');
+        for (let key of Object.keys(this.modeItems))
+            this._mark(this.modeItems[key], key === mode);
+    }
+
+    _chooseTalk(handsfree) {
+        this.handsfreeSaved = handsfree;     // remembered for the next start
+        if (this.state !== 'offline' && handsfree !== this.handsfree)
+            this._sendCommand('handsfree ' + (handsfree ? 'on' : 'off'));
+        this._updateMenuMarks();
+    }
+
+    _chooseMode(mode) {
+        this.defaultMode = mode;   // the binding does the rest (_onDefaultModeChanged)
+    }
+
+    // The setting changed (menu, Configure, or config.env edited by hand): remember it for the
+    // next start (config.env) and use it right away. The service looks at the mode file before
+    // typing each phrase.
+    _onDefaultModeChanged() {
+        this._queueConfigWrite();
+        if (!this.persistingVoice) {
+            let mode = this.defaultMode || 'auto';
+            try {
+                let dir = GLib.path_get_dirname(SOCKET_PATH);
+                GLib.mkdir_with_parents(dir, 0o700);
+                GLib.file_set_contents(dir + '/mode',
+                    mode === 'command' ? 'shell default' : mode === 'text' ? 'prose default' : '');
+            } catch (e) {
+                global.logError('Nerd Natter: could not save the typing mode: ' + e);
+            }
+        }
+        this._queueModeRefresh();
+        this._updateMenuMarks();
+    }
+
+    // "command mode", "text mode" and "automatic mode" are spoken, and the service records them in
+    // the mode file. Copy that into the saved setting, so a voice switch also survives a restart.
+    _persistVoiceMode() {
+        let mode;
+        try {
+            let [ok, bytes] = GLib.file_get_contents(GLib.path_get_dirname(SOCKET_PATH) + '/mode');
+            if (!ok)
+                return;
+            let parts = imports.byteArray.toString(bytes).trim().split(/\s+/).filter(x => x);
+            if (parts.length === 0)
+                mode = 'auto';                 // "automatic mode" leaves the file empty
+            else if (parts[1] === 'voice')
+                mode = parts[0] === 'shell' ? 'command' : parts[0] === 'prose' ? 'text' : null;
+            else
+                return;                        // set by the menu or Configure: already saved
+        } catch (e) {
+            return;                            // no file yet
+        }
+        if (mode && mode !== (this.defaultMode || 'auto')) {
+            this.persistingVoice = true;       // keep the file as it is, so the icon still says "by voice"
+            try { this.defaultMode = mode; } finally { this.persistingVoice = false; }
+        }
     }
 
     // --- project directory and make targets ------------------------------------
@@ -283,7 +399,7 @@ class NnApplet extends Applet.IconApplet {
         if (!dir)
             return;
         this.capturing = true;
-        Main.notify('Nerd Natter', 'Press the key you want to talk with now. Escape cancels.');
+        Main.notify('Nerd Natter', 'Press the key you want to talk with now. You can hold Shift, Control, Alt or Super with it. Escape cancels.');
         try {
             let proc = new Gio.Subprocess({
                 argv: ['bash', dir + '/nn-ctl', 'capture-key'],
@@ -294,13 +410,13 @@ class NnApplet extends Applet.IconApplet {
                 this.capturing = false;
                 let out = '', err = '';
                 try { [, out, err] = p.communicate_utf8_finish(res); } catch (e) { err = String(e); }
-                let code = parseInt((out || '').trim());
-                if (p.get_exit_status() === 0 && code > 0) {
-                    this.keycodes = String(code);   // saved: the Configure field updates by itself
+                let code = (out || '').trim();
+                if (p.get_exit_status() === 0 && /^((Control|Alt|Shift|Super)\+)*[0-9]+$/.test(code)) {
+                    this.keycodes = code;   // saved: the Configure field updates by itself
                     this._writeConfig();
                     if (this.state !== 'offline')
                         this._ctl(['watcher'], true);   // only the key watcher needs the new key
-                    Main.notify('Nerd Natter', 'Key code ' + code + ' chosen and in use.');
+                    Main.notify('Nerd Natter', 'Key ' + code + ' chosen and in use.');
                 } else if (p.get_exit_status() === 2) {
                     Main.notifyError('Nerd Natter', (err || '').trim() || 'Could not read the keyboard.');
                 } else {
@@ -570,6 +686,9 @@ class NnApplet extends Applet.IconApplet {
         let beepAllowed = this.synced;
         this.synced = true;
         this.handsfree = parts[2] === '1';
+        // first state of a new connection: go back to the way of talking you picked last time
+        if (!beepAllowed && this.handsfreeSaved !== undefined && !!this.handsfreeSaved !== this.handsfree)
+            this._sendCommand('handsfree ' + (this.handsfreeSaved ? 'on' : 'off'));
         this._setState(parts[1] === 'active' ? 'active' : 'idle', beepAllowed);
     }
 
@@ -624,6 +743,8 @@ class NnApplet extends Applet.IconApplet {
     _refreshMode() {
         if (this.destroyed)
             return;
+        if (this.state !== 'offline')
+            this._persistVoiceMode();
         if (this.modeIndicator === 'off' || this.state === 'offline') {
             this.typing = null;
             this._updateUi();
@@ -829,6 +950,7 @@ class NnApplet extends Applet.IconApplet {
         this._pulse(key === 'loading');
         this.set_applet_tooltip(tip);
         this.hfItem.setToggleState(hf);
+        this._updateMenuMarks();
     }
 
     on_applet_removed_from_panel() {

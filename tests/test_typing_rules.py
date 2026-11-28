@@ -23,6 +23,10 @@ class ShellRules(unittest.TestCase):
     def check(self, spoken, typed):
         self.assertEqual(self.m.shell(spoken), typed, spoken)
 
+    def test_tab_key(self):
+        self.check("ls tab", "ls\t")
+        self.check("tab", "\t")
+
     def test_paths(self):
         self.check("ls slash e t c", "ls /etc")
         self.check("c d slash e t c", "cd /etc")
@@ -142,6 +146,34 @@ class VoiceSwitch(unittest.TestCase):
 
     def test_the_alone_is_dropped(self):
         self.assertEqual(self.m.nerd_dictation_process("the"), "")
+
+
+class TabInText(unittest.TestCase):
+    def test_tab_key_phrase_only(self):
+        m = fresh()
+        self.assertEqual(m.prose("hello tab key world"), "hello\t world")
+        self.assertEqual(m.prose("open a new tab"), "open a new tab")
+
+
+class ModeFromPanelMenu(unittest.TestCase):
+    """The panel menu picks a mode by writing the state file; the running service follows it."""
+
+    def test_follows_the_file(self):
+        with helpers.tempdir() as tmp, mock.patch.dict(os.environ, {"NN_STATE_DIR": tmp}):
+            m = fresh()
+            state = os.path.join(tmp, "mode")
+            for written, typed in [("shell default", "&&"), ("prose default", "double ampersand"),
+                                   ("shell default", "&&"), ("", "double ampersand")]:
+                with open(state, "w") as f:
+                    f.write(written)
+                with mock.patch.object(m, "active_class", return_value="firefox"):
+                    self.assertEqual(m.nerd_dictation_process("double ampersand"), typed, written)
+
+    def test_missing_file_keeps_what_we_have(self):
+        with helpers.tempdir() as tmp, mock.patch.dict(os.environ, {"NN_STATE_DIR": tmp, "NN_DEFAULT_MODE": "command"}):
+            m = fresh()
+            with mock.patch.object(m, "active_class", return_value="firefox"):
+                self.assertEqual(m.nerd_dictation_process("double ampersand"), "&&")
 
 
 class YourOwnRules(unittest.TestCase):

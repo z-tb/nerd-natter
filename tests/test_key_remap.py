@@ -84,3 +84,31 @@ class KeyRemapTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeySetting(unittest.TestCase):
+    """The NN_KEYCODES setting: keys, with optional Shift, Control, Alt or Super."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.w = helpers.load("nn_watch.py")
+
+    def test_plain_key_is_unchanged(self):
+        self.assertEqual(self.w.parse_keys("135"), ({135}, None))
+
+    def test_two_plain_keys_are_held_together(self):
+        self.assertEqual(self.w.parse_keys("135,108"), ({135, 108}, None))
+
+    def test_modifiers(self):
+        self.assertEqual(self.w.parse_keys("Shift+135"), ({135}, 1))
+        self.assertEqual(self.w.parse_keys("ctrl+Shift+135"), ({135}, 5))
+        self.assertEqual(self.w.parse_keys("Control+Alt+Super+Menu"), ({135}, 4 | 8 | 64))
+
+    def test_describe_round_trips(self):
+        keys, mask = self.w.parse_keys("shift+control+135")
+        self.assertEqual(self.w.describe_keys(keys, mask), "Control+Shift+135")
+
+    def test_bad_settings_say_what_is_wrong(self):
+        for bad in ("Shift", "wibble+135", "0", "+"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.w.parse_keys(bad)
