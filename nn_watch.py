@@ -164,7 +164,6 @@ class KeyRemap:
         # Runs from a signal handler while the main thread may be waiting on self.d (and holding
         # its lock), so use a connection of its own. Giving the key back must never hang.
         try:
-            from Xlib import display
             d = self.d if self.fresh is None else self.fresh()
             for k, original in self.original.items():
                 if list(d.get_keyboard_mapping(k, 1)[0])[:1] == [self.keysym]:
