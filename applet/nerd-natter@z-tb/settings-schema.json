@@ -62,6 +62,8 @@
                 "run-mode",
                 "nn-args",
                 "live-text",
+                "default-mode",
+                "remap-key",
                 "keycodes",
                 "capture-key",
                 "beep-lead-ms",
@@ -188,6 +190,23 @@
         "default": false,
         "description": "Show words as I speak",
         "tooltip": "Off (recommended): your words appear in one go when you finish a sentence, which keeps the screen steady. On: words appear while you are still talking, but the text can flicker as the computer changes its mind."
+    },
+    "default-mode": {
+        "type": "combobox",
+        "default": "auto",
+        "description": "How words are typed to begin with",
+        "tooltip": "Automatic (recommended): normal sentences in most windows, and terminal commands (so 'slash' types /) when you are in a terminal. If you mostly dictate commands in a window that is not recognised as a terminal, such as the terminal inside VS Code, pick 'Always as terminal commands'. You can still say 'text mode', 'command mode' or 'automatic mode' at any time. Press 'Apply changes now' to use the new choice.",
+        "options": {
+            "Follow the window (automatic)": "auto",
+            "Always as terminal commands": "command",
+            "Always as normal text": "text"
+        }
+    },
+    "remap-key": {
+        "type": "switch",
+        "default": false,
+        "description": "Stop other programs reacting to the key",
+        "tooltip": "Some programs, VS Code for one, react when you let go of the push-to-talk key, for example by opening a context menu. Turn this on and the key sends a harmless F13 while Nerd Natter is running, which nothing reacts to. It goes back to normal when you stop Nerd Natter. Press 'Apply changes now' to use the new choice."
     },
     "keycodes": {
         "type": "entry",

@@ -57,7 +57,7 @@ class NnApplet extends Applet.IconApplet {
         this.settings = new Settings.AppletSettings(this, metadata.uuid, instanceId);
         for (let [key, prop] of [['model-dir', 'modelDir'], ['nerd-dir', 'nerdDir'], ['run-mode', 'runMode'],
                                  ['nn-config', 'nnConfig'], ['nn-args', 'nnArgs'],
-                                 ['live-text', 'liveText'], ['keycodes', 'keycodes'],
+                                 ['live-text', 'liveText'], ['default-mode', 'defaultMode'], ['remap-key', 'remapKey'], ['keycodes', 'keycodes'],
                                  ['beep-lead-ms', 'beepLeadMs'], ['release-delay-ms', 'releaseDelayMs']])
             this.settings.bind(key, prop, this._queueConfigWrite.bind(this));
         this.settings.bind('autostart-service', 'autostartService');
@@ -190,6 +190,8 @@ class NnApplet extends Applet.IconApplet {
         if (dir)
             managed.PROJECT_DIR = dir;
         managed.NN_LIVE = this.liveText ? '1' : '0';
+        managed.NN_DEFAULT_MODE = this.defaultMode || 'auto';
+        managed.NN_REMAP_KEY = this.remapKey ? 'F13' : '';
         if (this.beepLeadMs !== undefined)
             managed.BEEP_LEAD = String(this.beepLeadMs / 1000);
         if (this.releaseDelayMs !== undefined)
@@ -372,6 +374,8 @@ class NnApplet extends Applet.IconApplet {
         put('nnArgs', cfg.NN_ARGS);
         put('keycodes', cfg.NN_KEYCODES);
         put('liveText', cfg.NN_LIVE === '1');
+        put('defaultMode', cfg.NN_DEFAULT_MODE || 'auto');
+        put('remapKey', !!cfg.NN_REMAP_KEY);
         if (cfg.BEEP_LEAD && !isNaN(parseFloat(cfg.BEEP_LEAD)))
             put('beepLeadMs', Math.round(parseFloat(cfg.BEEP_LEAD) * 1000));
         if (cfg.RELEASE_DELAY && !isNaN(parseFloat(cfg.RELEASE_DELAY)))
@@ -810,7 +814,7 @@ class NnApplet extends Applet.IconApplet {
         // typing mode: a coloured line or glow, so you know whether "slash" will type /
         let shade = '';
         if (this.typing && this.state !== 'offline' && this.modeIndicator !== 'off') {
-            let c = this.typing.by === 'voice'
+            let c = this.typing.by !== 'auto'
                 ? (this.typing.mode === 'command' ? MODE_VOICE_COMMAND : MODE_VOICE_TEXT)
                 : (this.typing.mode === 'command' ? MODE_COMMAND : MODE_TEXT);
             // plain borders and background colours are drawn by every theme (box-shadow is not)
@@ -818,7 +822,8 @@ class NnApplet extends Applet.IconApplet {
                 ? 'background-color: ' + c + '55; border: 2px solid ' + c + '; border-radius: 8px;'
                 : 'border-top: 3px solid ' + c + ';';
             tip += '\nTyping: ' + (this.typing.mode === 'command' ? 'terminal commands' : 'normal text') +
-                   (this.typing.by === 'voice' ? ' (you chose this by voice; say "automatic mode" to undo)' : '');
+                   (this.typing.by === 'voice' ? ' (you chose this by voice; say "automatic mode" to undo)' :
+                    this.typing.by === 'default' ? ' (your default in Configure; say "automatic mode" to follow the window)' : '');
         }
         this.actor.set_style(shade);
         this._pulse(key === 'loading');

@@ -125,6 +125,17 @@ class Controller(unittest.TestCase):
         self.assertNotIn(" -p ", out)              # no published port
         self.assertNotIn("/tmp/agent", out)        # the SSH agent is not handed to the container
 
+    def test_default_mode_reaches_the_container_and_the_panel_icon(self):
+        nd = os.path.join(self.home, "nd"); model = os.path.join(self.home, "m")
+        os.makedirs(os.path.join(model, "conf")); os.makedirs(nd)
+        helpers.fake_command(nd, "nerd-dictation")
+        for k, v in (("RUN_MODE", "docker"), ("NERD_DIR", nd), ("MODEL_DIR", model), ("NN_DEFAULT_MODE", "command")):
+            ctl("set", k, v, home=self.home)
+        r = ctl("start", env={"NN_DRYRUN": "1"}, home=self.home)
+        self.assertIn("NN_DEFAULT_MODE=command", r.stdout + r.stderr)
+        with open(os.path.join(self.home, "run", "nerd-natter", "mode")) as f:
+            self.assertEqual(f.read().strip(), "shell default")
+
     def test_detect_reports_the_window_class_and_mode(self):
         bin_ = os.path.join(self.home, "bin")
         os.makedirs(bin_)

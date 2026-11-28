@@ -154,7 +154,13 @@ def active_class():
     return value
 
 
-_forced = None            # set by "command mode" / "text mode"; None follows the window
+def _default_forced():
+    """The mode to start in (setting NN_DEFAULT_MODE: auto, command or text)."""
+    import os
+    return {"command": "shell", "text": "prose"}.get(os.environ.get("NN_DEFAULT_MODE", "auto").strip().lower())
+
+
+_forced = _default_forced()   # "shell" or "prose" when chosen (by you or by default); None follows the window
 _logged = {"key": None}
 
 
@@ -169,23 +175,29 @@ def _save_forced():
     # lets the panel icon show a mode you chose by voice; failing to write is harmless
     try:
         with open(_state_file(), "w") as f:
-            f.write(_forced or "")
+            f.write(("%s voice" % _forced) if _forced else "")
     except OSError:
         pass
 
 
-def _read_forced():
+def _read_state():
+    """(mode, who chose it): who is "voice" or "default"; (None, None) follows the window."""
     try:
         with open(_state_file()) as f:
-            return f.read().strip() or None
+            parts = f.read().split()
     except OSError:
-        return None
+        return None, None
+    return (parts[0], parts[1] if len(parts) > 1 else "voice") if parts else (None, None)
 
 
-def mode_for(window_class, forced):
-    """("command" or "text", "voice" or "auto") for a window class."""
+def _read_forced():
+    return _read_state()[0]
+
+
+def mode_for(window_class, forced, chosen_by="voice"):
+    """("command" or "text", "voice", "default" or "auto") for a window class."""
     if forced:
-        return ("command" if forced == "shell" else "text"), "voice"
+        return ("command" if forced == "shell" else "text"), chosen_by
     return ("command" if (window_class or "").lower() in TERMINALS else "text"), "auto"
 
 
@@ -202,7 +214,7 @@ def current_mode():
     key = (cls, mode, _forced)
     if key != _logged["key"]:
         _logged["key"] = key
-        why = ("chosen by voice" if _forced else "terminal window" if mode == "shell"
+        why = ("chosen by voice or by your default setting" if _forced else "terminal window" if mode == "shell"
                else "not a known terminal" if cls else "focused window unknown")
         log('window class "%s": %s mode (%s)' % (cls, "command" if mode == "shell" else "text", why))
     return mode
@@ -307,6 +319,7 @@ DROP_ALONE = {"the"}
 
 def nerd_dictation_process(text):
     global _forced
+    load_user_rules()               # picks up edits you saved since the last time
     phrase = text.strip().lower()
     if phrase in MODE_PHRASES:
         _forced = MODE_PHRASES[phrase]
@@ -319,26 +332,69 @@ def nerd_dictation_process(text):
     return shell(text) if current_mode() == "shell" else prose(text)
 
 
+_rules_seen = {"checked": False, "stamp": None, "builtin": None}
+
+
+def _rules_path():
+    import os
+    return os.environ.get("NN_USER_RULES") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+        "nerd-natter", "user-rules.py")
+
+
+def _remember_builtin():
+    import copy
+    return {n: copy.deepcopy(v) for n, v in globals().items()
+            if isinstance(v, (list, dict, set)) and not n.startswith("_")}
+
+
+def _restore_builtin():
+    g = globals()
+    for name, original in _rules_seen["builtin"].items():
+        import copy
+        current, fresh = g[name], copy.deepcopy(original)
+        if isinstance(current, list):
+            current[:] = fresh
+        else:
+            current.clear()
+            current.update(fresh)
+
+
 def load_user_rules():
-    """Run your own rules file, if you have one, so your changes survive updates.
+    """Run your own rules file, and run it again whenever you save a change to it.
 
     Default place: ~/.config/nerd-natter/user-rules.py (create it with: nn-ctl rules).
     It runs inside this file, so it can change the lists above directly, for example
         FIXES["pseudo"] = "sudo"          TERMINALS.add("my-terminal")
         SHELL.append(("hash tag", "#", "next"))
-    Changes take effect when the service restarts.
+    Edits apply the next time you dictate, no restart needed. A mistake in the file
+    leaves the built-in rules working.
     """
     import os
-    path = os.environ.get("NN_USER_RULES") or os.path.join(
-        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-        "nerd-natter", "user-rules.py")
-    if not os.path.isfile(path):
+    path = _rules_path()
+    try:
+        st = os.stat(path)
+        stamp = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        stamp = None
+    first = not _rules_seen["checked"]
+    if not first and stamp == _rules_seen["stamp"]:
+        return                      # nothing changed
+    if first:
+        _rules_seen["builtin"] = _remember_builtin()
+    else:
+        _restore_builtin()          # forget the old version of your rules before reading the new one
+    _rules_seen.update(checked=True, stamp=stamp)
+    if stamp is None:
+        if not first:
+            log("your rules file is gone, using the built-in rules")
         return
     try:
         with open(path) as f:
             exec(compile(f.read(), path, "exec"), globals())
-        log("loaded your rules from %s" % path)
+        log("%s your rules from %s" % ("loaded" if first else "reloaded", path))
     except Exception as e:      # a typo in your file must never stop dictation
+        _restore_builtin()
         log("could not use %s: %s (the built-in rules are still working)" % (path, e))
 
 
@@ -349,7 +405,8 @@ if __name__ == "__main__":
     import sys as _sys
     if len(_sys.argv) >= 2 and _sys.argv[1] == "--mode":
         # Used by the panel icon: which mode would a window of this class be typed in?
-        print(*mode_for(_sys.argv[2] if len(_sys.argv) > 2 else "", _read_forced()))
+        _mode, _who = _read_state()
+        print(*mode_for(_sys.argv[2] if len(_sys.argv) > 2 else "", _mode, _who or "voice"))
         raise SystemExit(0)
     # Try the rules without speaking:  python3 nn-config.py "ls slash e t c"
     for line in _sys.argv[1:]:

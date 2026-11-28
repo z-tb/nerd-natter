@@ -47,7 +47,9 @@ declare -A CFG=(
     [NN_CONFIG]=                   # typing rules file; default $PROJECT_DIR/nn-config.py
     [VENV_DIR]="$HOME/.local/share/nerd-natter/venv"
     [NN_ARGS]="--numbers-as-digits --config /home/appuser/nn-config.py"
+    [NN_DEFAULT_MODE]=auto        # auto = follow the window; command = always terminal commands; text = always normal text
     [NN_LIVE]=0                   # 1 = type partial results while speaking (flickers)
+    [NN_REMAP_KEY]=               # F13 = while running, the key sends F13 so other programs (VS Code) ignore it
     [NN_KEYCODES]=135             # 135 = Menu key
     [BEEP_LEAD]=0.35               # seconds the start beep gets before the mic opens (0 = none)
     [RELEASE_DELAY]=0.3            # seconds the mic stays on after you let go of the key
@@ -109,6 +111,14 @@ build() {
         -t "${CFG[IMAGE_NAME]}" "$P" || die "image build failed"
 }
 
+reset_mode_file() {   # the mode the panel icon shows at start: your default setting, or follow the window
+    case "${CFG[NN_DEFAULT_MODE]}" in
+        command) echo "shell default" > "$STATE_DIR/mode" ;;
+        text)    echo "prose default" > "$STATE_DIR/mode" ;;
+        *)       rm -f "$STATE_DIR/mode" ;;
+    esac
+}
+
 container_docker() {
     if [ "${1:-}" = "--build" ] || ! docker image inspect "${CFG[IMAGE_NAME]}" >/dev/null 2>&1; then
         build
@@ -119,7 +129,7 @@ container_docker() {
     local cookie="$HOME/.config/pulse/cookie"
     local rules_dir="${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter"   # holds user-rules.py
     mkdir -p "$rules_dir" "$STATE_DIR"; chmod 700 "$STATE_DIR"
-    rm -f "$STATE_DIR/mode"   # a mode chosen by voice does not outlive the service
+    reset_mode_file
     local args=(-d --init --name "${CFG[CONTAINER_NAME]}"
         -e "DISPLAY=${DISPLAY:-:0}"
         -v /tmp/.X11-unix:/tmp/.X11-unix
@@ -130,7 +140,7 @@ container_docker() {
         -v "$P/nn_server.py:/home/appuser/nn_server.py:ro"
         -v "${CFG[NN_CONFIG]}:/home/appuser/nn-config.py:ro"
         -e "ND_BEGIN_ARGS=${CFG[NN_ARGS]}"
-        -e "NN_LIVE=${CFG[NN_LIVE]}"
+        -e "NN_LIVE=${CFG[NN_LIVE]}" -e "NN_DEFAULT_MODE=${CFG[NN_DEFAULT_MODE]}"
         -e "NN_BEEP_LEAD=${CFG[BEEP_LEAD]}"
         --network none -e NN_SOCKET=/run/nn/control.sock
         -v "$sock:/tmp/pulse.sock" -e PULSE_SERVER=unix:/tmp/pulse.sock)
@@ -147,7 +157,7 @@ server_pid() {   # prints the pid of the running venv-mode server, if any
 container_venv() {
     stop_server
     mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
-    rm -f "$STATE_DIR/mode"
+    reset_mode_file
     # the typing rules file is mounted at a fixed path in docker; here it is the real one
     local rules; rules="${CFG[NN_ARGS]//\/home\/appuser\/nn-config.py/${CFG[NN_CONFIG]}}"
     local begin; begin="--vosk-model-dir $(printf '%q' "${CFG[MODEL_DIR]}") $rules"
@@ -156,7 +166,7 @@ container_venv() {
         return 0
     fi
     ND_SCRIPT="${CFG[NERD_DIR]}/nerd-dictation" ND_BEGIN_ARGS="$begin" \
-    NN_STATE_DIR="$STATE_DIR" NN_SOCKET="$STATE_DIR/control.sock" NN_LIVE="${CFG[NN_LIVE]}" \
+    NN_STATE_DIR="$STATE_DIR" NN_SOCKET="$STATE_DIR/control.sock" NN_LIVE="${CFG[NN_LIVE]}" NN_DEFAULT_MODE="${CFG[NN_DEFAULT_MODE]}" \
     NN_BEEP_LEAD="${CFG[BEEP_LEAD]}" NN_TMP="$STATE_DIR/patched" ND_COOKIE="$STATE_DIR/nd.cookie" \
         setsid nohup "${CFG[VENV_DIR]}/bin/python" "$P/nn_server.py" >>"$STATE_DIR/server.log" 2>&1 </dev/null &
     echo $! > "$STATE_DIR/server.pid"
@@ -189,7 +199,7 @@ stop_watcher() {
 
 watcher() {
     stop_watcher; true
-    export NN_SOCKET="$STATE_DIR/control.sock" NN_KEYCODES="${CFG[NN_KEYCODES]}" NN_RELEASE_DELAY="${CFG[RELEASE_DELAY]}"
+    export NN_SOCKET="$STATE_DIR/control.sock" NN_KEYCODES="${CFG[NN_KEYCODES]}" NN_RELEASE_DELAY="${CFG[RELEASE_DELAY]}" NN_REMAP_KEY="${CFG[NN_REMAP_KEY]}"
     # shellcheck disable=SC2086
     if [ -n "${NN_DRYRUN:-}" ]; then echo "python3 $P/nn_watch.py ${CFG[WATCH_ARGS]}" >&3; return 0; fi
     setsid nohup python3 "$P/nn_watch.py" ${CFG[WATCH_ARGS]} >"$WATCH_LOG" 2>&1 </dev/null &
@@ -222,7 +232,7 @@ case "${1:-}" in
     start)       container "${2:-}"; watcher ;;
     container)   container "${2:-}" ;;
     watcher)     watcher ;;
-    watch)       export NN_SOCKET="$STATE_DIR/control.sock" NN_KEYCODES="${CFG[NN_KEYCODES]}" NN_RELEASE_DELAY="${CFG[RELEASE_DELAY]}"
+    watch)       export NN_SOCKET="$STATE_DIR/control.sock" NN_KEYCODES="${CFG[NN_KEYCODES]}" NN_RELEASE_DELAY="${CFG[RELEASE_DELAY]}" NN_REMAP_KEY="${CFG[NN_REMAP_KEY]}"
                  # shellcheck disable=SC2086
                  exec python3 "$P/nn_watch.py" ${CFG[WATCH_ARGS]} ;;
     unwatch)     stop_watcher ;;
@@ -231,8 +241,8 @@ case "${1:-}" in
                      mkdir -p "$(dirname "$rf")"
                      cat > "$rf" <<'RULES'
 # Your own typing rules for Nerd Natter. This file is kept when you update the project.
-# It runs inside nn-config.py, so you can change its lists directly. Restart the service
-# after editing. Lines starting with # do nothing; remove the # to use an example.
+# It runs inside nn-config.py, so you can change its lists directly. Edits apply the next time
+# you dictate, no restart needed. Lines starting with # do nothing; remove the # to use an example.
 # Careful: change the lists with .update, .append or .add as shown. Writing FIXES = {...}
 # would throw away the built-in list.
 

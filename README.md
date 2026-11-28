@@ -77,7 +77,8 @@ lists them all. It is safe to run again and keeps what is already set.
 4. Uses your existing nerd-dictation folder, or downloads the version this project was tested
    with.
 5. Uses your existing speech model, or downloads the small or large one if you ask.
-6. Saves the folders to your settings file (see below).
+6. Saves the folders to your settings file (see below), and asks whether to make the push-to-talk
+   key send F13 so programs like VS Code ignore it.
 7. Creates the Python environment or builds the Docker image.
 8. Installs the applet, icons and an Applications menu entry.
 9. Optionally starts dictation when you log in.
@@ -138,7 +139,8 @@ seconds). The folder fields show what is really in use.
 - Where things are: this project's folder, the nerd-dictation folder, the speech model
   folder, and the typing rules file (nn-config.py).
 - How dictation works: Docker or Python environment, extra options for nerd-dictation, "Show
-  words as I speak" (off is calmer, with no flicker), the push-to-talk key (press "Choose
+  words as I speak" (off is calmer, with no flicker), how words are typed to begin with
+  (follow the window, or always as terminal commands or normal text), the push-to-talk key (press "Choose
   key", then tap the key you want), how long to wait after pressing before listening starts,
   how long to keep listening after you let go, and whether to start at login.
 
@@ -147,6 +149,18 @@ seconds). The folder fields show what is really in use.
 
 Pick a normal key, not Shift, Ctrl, Alt or Super. Those are used in too many shortcuts, and
 the chooser refuses them. The default "Menu" key (135) has some of the same the problems in that a lot of applications expect it to be working but i never use it and it's a handy place for a activation key so... I'm stubborn.
+
+**Programs that react to the Menu key (VS Code, for example).** Nerd Natter grabs the key so
+the press never reaches other programs, but when you let go, the release goes to whatever window
+has focus, and some programs open a context menu when they see it. The fix is to make the key
+send F13, which nothing reacts to. Turn on "Stop other programs reacting to the key" in Configure
+(or answer yes when the installer asks, or set `NN_REMAP_KEY=F13` in your settings file). While
+Nerd Natter is running the key sends F13, it is put back when you stop Nerd Natter, and it is
+re-applied if something resets your keyboard (a layout switch, for example). The key is the same
+key number either way, so nothing else about the push-to-talk key changes.
+
+If you would rather do it yourself, `xmodmap -e 'keycode 135 = F13'` does the same thing until
+you log out or the keyboard map is reset.
 
 
 ## If it feels slow or misses your first words
@@ -213,9 +227,10 @@ can change the lists directly:
     TERMINALS.add("my-terminal")                    # a terminal that is not recognised
     DROP_ALONE.add("a")                             # words to ignore when said alone
 
-Restart the service after editing. This file is never overwritten by an update. If it has a
-mistake, the service log says so and the built-in rules keep working. (Docker mode attaches
-the `~/.config/nerd-natter` folder to the container, so it sees the file too.)
+Your edits apply the next time you dictate, no restart needed. This file is never overwritten
+by an update. If it has a mistake, the service log says so and the built-in rules keep working.
+(Docker mode attaches the `~/.config/nerd-natter` folder to the container, so it sees the
+file too.)
 
 A phrase that is only "the" is thrown away, because that is usually a click or beep heard as
 a word. Empty `DROP_ALONE` in the file to turn that off.
@@ -236,6 +251,8 @@ every setting in use.
 | `NN_CONFIG` | the typing rules file |
 | `NN_KEYCODES` | the key (135 is Menu) |
 | `NN_LIVE` | 1 to show words while speaking, 0 for calm |
+| `NN_REMAP_KEY` | `F13` to make the push-to-talk key send F13 while Nerd Natter runs (see above), empty to leave it alone |
+| `NN_DEFAULT_MODE` | how words are typed to begin with: `auto` (follow the window), `command` (always terminal commands) or `text` (always normal text) |
 | `BEEP_LEAD` | seconds to wait after the start sound (0.35) |
 | `RELEASE_DELAY` | seconds to keep listening after you let go (0.3) |
 | `VENV_DIR` | where the Python environment lives (venv mode) |

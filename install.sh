@@ -8,6 +8,8 @@
 #   --download-model small|large|none   what to download when you have no model (default: ask)
 #   --model-store FOLDER      where a downloaded model goes (default ~/.local/share/vosk-models)
 #   --autostart               start dictation automatically when you log in
+#   --remap-key               while running, make the Menu key send F13 so other programs ignore it
+#   --no-remap-key            leave the key as it is
 #   --no-packages             do not offer to install missing system packages
 #   --no-applet               do not install the Cinnamon applet
 #   --yes                     do not ask questions, use sensible answers
@@ -24,7 +26,7 @@ MODEL_URL_SMALL="https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15
 MODEL_URL_LARGE="https://alphacephei.com/vosk/models/vosk-model-en-us-0.22.zip"
 
 MODE=""; NERD_DIR=""; MODEL_DIR=""; DOWNLOAD=""; STORE="$HOME/.local/share/vosk-models"
-AUTOSTART=""; PACKAGES=1; APPLET=1; YES=0
+AUTOSTART=""; REMAP=""; PACKAGES=1; APPLET=1; YES=0
 
 say()  { printf '%s\n' "$*"; }
 step() { printf '\n== %s\n' "$*"; }
@@ -40,6 +42,8 @@ while [ $# -gt 0 ]; do
         --download-model) DOWNLOAD="${2:-}"; shift ;;
         --model-store) STORE="${2:-}"; shift ;;
         --autostart) AUTOSTART=1 ;;
+        --remap-key) REMAP=1 ;;
+        --no-remap-key) REMAP=0 ;;
         --no-packages) PACKAGES=0 ;;
         --no-applet) APPLET=0 ;;
         --yes|-y) YES=1 ;;
@@ -305,6 +309,18 @@ if [ "$APPLET" = 1 ]; then
         'Name=Stop Nerd Natter' "Exec=bash '$CTL' stop" > "$HOME/.local/share/applications/nerd-natter.desktop"
     say "Applet installed. It is not added to your panel yet, you do that yourself (see below)."
 fi
+
+# Some programs (VS Code, for one) react when the push-to-talk key is released, for example by
+# opening a menu. Making the key send F13 while Nerd Natter runs avoids that.
+if [ -z "$REMAP" ] && [ -z "$("$CTL" get NN_REMAP_KEY 2>/dev/null)" ]; then
+    say ""
+    say "Some programs, such as VS Code, react to the Menu key (they open a context menu)."
+    say "Nerd Natter can make the key send F13 instead while it is running, which nothing reacts to."
+    say "The key goes back to normal when you stop Nerd Natter."
+    if ask_yes "Make the key send F13 while Nerd Natter runs?" y; then REMAP=1; else REMAP=0; fi
+fi
+if [ "$REMAP" = 1 ]; then "$CTL" set NN_REMAP_KEY F13 >/dev/null; say "The key will send F13 while Nerd Natter runs.";
+elif [ "$REMAP" = 0 ]; then "$CTL" set NN_REMAP_KEY "" >/dev/null; fi
 
 if [ -z "$AUTOSTART" ] && ask_yes "Start dictation automatically when you log in?" n; then AUTOSTART=1; fi
 if [ "$AUTOSTART" = 1 ]; then

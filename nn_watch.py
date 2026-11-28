@@ -26,7 +26,7 @@ Usage:
                           ping, handsfree on|off|toggle)
 
 Environment:
-  NN_SOCKET, NN_KEYCODES (comma separated, default 135 = Menu alone),
+  NN_SOCKET, NN_KEYCODES, NN_REMAP_KEY (comma separated, default 135 = Menu alone),
   NN_RELEASE_DELAY (0.3 s grace after release so trailing words are caught)
 
 Avoid modifier keys (Alt/Ctrl/Shift) in NN_KEYCODES: a grab on them would break
@@ -126,16 +126,73 @@ class Chord:
         send("off")
 
 
+REMAP = os.environ.get("NN_REMAP_KEY", "").strip()   # e.g. F13; empty = leave the key alone
+F_KEYSYMS = {f"F{n}": 0xffbe + n - 1 for n in range(1, 36)}   # XK_F1 is 0xffbe
+
+
+class KeyRemap:
+    """While the watcher runs, make the push-to-talk key send another key (F13 by default).
+
+    The grab hides the key press from other programs, but the release still reaches the focused
+    window, and some of them react to it: Menu opens a context menu in VS Code, for example.
+    F13 does nothing anywhere. The original key is put back when the watcher stops, and the
+    change is re-applied if something else resets the keyboard map (a layout switch, a hotplug).
+    """
+
+    def __init__(self, display, keycodes, name, fresh=None):
+        self.d = display
+        self.fresh = fresh      # makes a new connection (used when stopping)
+        self.keycodes = sorted(keycodes)
+        self.keysym = F_KEYSYMS.get(name.upper(), 0)
+        self.original = {}
+        if not self.keysym:
+            print(f"nn_watch: unknown key name '{name}' for NN_REMAP_KEY, leaving the key alone",
+                  file=sys.stderr, flush=True)
+
+    def apply(self):
+        if not self.keysym:
+            return
+        for k in self.keycodes:
+            current = list(self.d.get_keyboard_mapping(k, 1)[0])
+            if current and current[0] == self.keysym:
+                continue                       # already ours (this also stops a change/notify loop)
+            self.original[k] = current
+            self.d.change_keyboard_mapping(k, [[self.keysym] + [0] * (len(current) - 1)])
+        self.d.sync()
+
+    def restore(self):
+        # Runs from a signal handler while the main thread may be waiting on self.d (and holding
+        # its lock), so use a connection of its own. Giving the key back must never hang.
+        try:
+            from Xlib import display
+            d = self.d if self.fresh is None else self.fresh()
+            for k, original in self.original.items():
+                if list(d.get_keyboard_mapping(k, 1)[0])[:1] == [self.keysym]:
+                    d.change_keyboard_mapping(k, [original])
+            d.sync()
+        except Exception:
+            pass
+        self.original = {}
+
+
+_remap = None
+
+
 def run_grab(chord):
-    """Passive grab: apps never see the press, keymap untouched, typing unaffected."""
+    """Passive grab: apps never see the press, typing is unaffected. The keymap is only
+    touched when NN_REMAP_KEY is set (see KeyRemap)."""
     try:
         from Xlib import X, display, error
     except ImportError:
         sys.exit("missing python-xlib (sudo apt install python3-xlib)")
     import queue
 
+    global _remap
     d = display.Display()
     root = d.screen().root
+    if REMAP:
+        _remap = KeyRemap(d, KEYS, REMAP, fresh=display.Display)
+        _remap.apply()
     errors = []
     for k in sorted(KEYS):
         err = error.CatchError(error.BadAccess)
@@ -180,6 +237,9 @@ def run_grab(chord):
             held.set()
         elif ev.type == X.KeyRelease:
             events.put((ev.detail, False))
+        elif ev.type == X.MappingNotify and _remap and ev.request == X.MappingKeyboard:
+            d.refresh_keyboard_mapping(ev)
+            _remap.apply()                  # something reset the keyboard map: put our change back
 
 
 MODIFIER_KEYCODES = {37, 105, 50, 62, 64, 108, 133, 134, 66, 77}   # Ctrl Shift Alt Super Caps NumLock
@@ -269,6 +329,8 @@ def main():
 
     def cleanup(*_):
         chord.force_off()
+        if _remap:
+            _remap.restore()
         os._exit(0)  # the X server releases the grab when we disconnect
 
     signal.signal(signal.SIGTERM, cleanup)
