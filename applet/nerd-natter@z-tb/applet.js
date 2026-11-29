@@ -186,8 +186,9 @@ class NnApplet extends Applet.IconApplet {
     _updateMenuMarks() {
         if (!this.talkItems)
             return;
-        this._mark(this.talkItems.ptt, !this.handsfree);
-        this._mark(this.talkItems.handsfree, !!this.handsfree);
+        let hf = this.state === 'offline' ? !!this.handsfreeSaved : !!this.handsfree;
+        this._mark(this.talkItems.ptt, !hf);
+        this._mark(this.talkItems.handsfree, hf);
         let mode = this.typing ? (this.typing.by === 'auto' ? 'auto' : this.typing.mode)
                                : (this.defaultMode || 'auto');
         for (let key of Object.keys(this.modeItems))
@@ -196,13 +197,18 @@ class NnApplet extends Applet.IconApplet {
 
     _chooseTalk(handsfree) {
         this.handsfreeSaved = handsfree;     // remembered for the next start
-        if (this.state !== 'offline' && handsfree !== this.handsfree)
+        if (this.state !== 'offline' && handsfree !== this.handsfree) {
             this._sendCommand('handsfree ' + (handsfree ? 'on' : 'off'));
+            this.handsfree = handsfree;      // show it now; the service confirms a moment later
+        }
         this._updateMenuMarks();
     }
 
     _chooseMode(mode) {
-        this.defaultMode = mode;   // the binding does the rest (_onDefaultModeChanged)
+        this.defaultMode = mode;
+        // Setting a bound property from code does not always call the binding's callback, so
+        // do the work here as well. Doing it twice is harmless.
+        this._onDefaultModeChanged();
     }
 
     // The setting changed (menu, Configure, or config.env edited by hand): remember it for the
