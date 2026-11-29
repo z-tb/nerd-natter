@@ -146,6 +146,7 @@ class NnApplet extends Applet.IconApplet {
         for (let [key, label] of [['ptt', 'Push-to-talk (hold the key while you speak)'],
                                   ['handsfree', 'Hands-free (press the key to start and stop)']]) {
             let item = new PopupMenu.PopupMenuItem(label);
+            item.baseLabel = label;
             item.connect('activate', () => this._chooseTalk(key === 'handsfree'));
             menu.addMenuItem(item);
             this.talkItems[key] = item;
@@ -157,6 +158,7 @@ class NnApplet extends Applet.IconApplet {
                                   ['command', 'Terminal commands (shell mode)'],
                                   ['text', 'Normal text']]) {
             let item = new PopupMenu.PopupMenuItem(label);
+            item.baseLabel = label;
             item.connect('activate', () => this._chooseMode(key));
             menu.addMenuItem(item);
             this.modeItems[key] = item;
@@ -174,12 +176,11 @@ class NnApplet extends Applet.IconApplet {
         this.mainMenu.toggle();
     }
 
+    // One choice per group: the chosen item starts with a filled circle, the others with an empty
+    // one. This is plain text on purpose: the built-in dot ornament behaves differently from one
+    // Cinnamon version to the next and was left showing on every item.
     _mark(item, on) {
-        try {
-            item.setOrnament(PopupMenu.OrnamentType.DOT, on);
-        } catch (e) {
-            try { item.setShowDot(on); } catch (e2) { /* older Cinnamon: no dot, nothing to do */ }
-        }
+        item.label.set_text((on ? '\u25CF  ' : '\u25CB  ') + item.baseLabel);
     }
 
     _updateMenuMarks() {
@@ -220,6 +221,8 @@ class NnApplet extends Applet.IconApplet {
                 global.logError('Nerd Natter: could not save the typing mode: ' + e);
             }
         }
+        if (!this.persistingVoice)
+            this.typing = null;      // forget the old answer so the menu shows the new pick at once
         this._queueModeRefresh();
         this._updateMenuMarks();
     }
