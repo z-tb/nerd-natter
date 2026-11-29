@@ -312,6 +312,8 @@ The Makefile wraps the same things:
     make stop        stop dictation
     make uninstall   remove the applet, icons and menu entries (settings are kept)
     make test        run the tests (no Docker, microphone or desktop needed)
+    make push        git push
+    make tag         make a GitHub release and tag for the version in the VERSION file
 
 `make status` and `make logs` also work, and plain `make` lists them.
 

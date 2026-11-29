@@ -289,25 +289,12 @@ elif have docker && docker info >/dev/null 2>&1; then
 fi
 
 # ---------------------------------------------------------------- 8. the applet
-chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py"   # only you can run the scripts
-"$HERE/nn-ctl" sync-version >/dev/null 2>&1   # About dialog shows this version
-
 if [ "$APPLET" = 1 ]; then
     step "Panel applet and icon"
-    mkdir -p "$HOME/.local/share/icons/hicolor" "$HOME/.local/share/cinnamon/applets" "$HOME/.config/nerd-natter"
-    cp -r "$HERE/icons/hicolor/." "$HOME/.local/share/icons/hicolor/"
-    have gtk-update-icon-cache && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1
-    rm -f "$HOME/.local/share/cinnamon/applets/ptt@nerd-dictation" "$HOME/.local/share/cinnamon/applets/nn@nerd-natter" "$HOME/.local/share/applications/nerd-dictation-ptt.desktop" \
-        "$HOME/.config/autostart/nerd-dictation-ptt.desktop"   # names from before the rename
-    find "$HOME/.local/share/icons/hicolor" -name 'nerd-dictation-ptt.*' -delete 2>/dev/null
-    ln -sfn "$HERE/applet/nerd-natter@z-tb" "$HOME/.local/share/cinnamon/applets/nerd-natter@z-tb"
-    printf '%s\n' "$HERE" > "$HOME/.config/nerd-natter/project-dir"
-    mkdir -p "$HOME/.local/share/applications"
-    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Nerd Natter' \
-        'Comment=Nerd Natter speech typing' "Exec=bash '$CTL' start" 'Icon=nerd-natter' \
-        'Terminal=false' 'Categories=Utility;Accessibility;' 'Actions=Stop;' '' '[Desktop Action Stop]' \
-        'Name=Stop Nerd Natter' "Exec=bash '$CTL' stop" > "$HOME/.local/share/applications/nerd-natter.desktop"
+    "$CTL" install-applet
     say "Applet installed. It is not added to your panel yet, you do that yourself (see below)."
+else
+    chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py"   # only you can run the scripts
 fi
 
 # Some programs (VS Code, for one) react when the push-to-talk key is released, for example by

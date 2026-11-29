@@ -17,6 +17,7 @@
 #   status       what is running        test   ping the server       check  verify the setup
 #   config       show every setting in effect           get KEY      print one setting
 #   set KEY VAL  save a setting to config.env           version      print the release number
+#   install-applet   add the panel applet, icons and menu entry     uninstall-applet  remove them
 # --build forces a docker image rebuild on start/container/restart.
 # NN_DRYRUN=1 prints the commands instead of running them.
 
@@ -281,6 +282,35 @@ case "${1:-}" in
 RULES
                  fi
                  echo "$rf" ;;
+    install-applet)
+                 chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py" 2>/dev/null   # only you can run the scripts
+                 "$0" sync-version >/dev/null 2>&1
+                 apps="$HOME/.local/share/cinnamon/applets"; icons="$HOME/.local/share/icons/hicolor"
+                 launchers="$HOME/.local/share/applications"; conf="${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter"
+                 mkdir -p "$apps" "$icons" "$launchers" "$conf"
+                 # names from before the project was called Nerd Natter
+                 rm -f "$apps/ptt@nerd-dictation" "$apps/nn@nerd-natter" "$launchers/nerd-dictation-ptt.desktop" \
+                     "$HOME/.config/autostart/nerd-dictation-ptt.desktop"
+                 find "$icons" -name 'nerd-dictation-ptt.*' -delete 2>/dev/null
+                 cp -r "$HERE/icons/hicolor/." "$icons/"
+                 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$icons" >/dev/null 2>&1
+                 ln -sfn "$HERE/applet/nerd-natter@z-tb" "$apps/nerd-natter@z-tb"
+                 set_cfg PROJECT_DIR "$HERE"
+                 printf '%s\n' "$HERE" > "$conf/project-dir"   # the applet reads this if config.env has no PROJECT_DIR
+                 printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Nerd Natter' \
+                     'Comment=Nerd Natter speech typing' "Exec=bash '$HERE/nn-ctl' start" 'Icon=nerd-natter' \
+                     'Terminal=false' 'Categories=Utility;Accessibility;' 'Actions=Stop;' '' '[Desktop Action Stop]' \
+                     'Name=Stop Nerd Natter' "Exec=bash '$HERE/nn-ctl' stop" > "$launchers/nerd-natter.desktop"
+                 command -v update-desktop-database >/dev/null && update-desktop-database "$launchers" 2>/dev/null
+                 true ;;
+    uninstall-applet)
+                 "$0" stop
+                 rm -f "$HOME/.local/share/cinnamon/applets/nerd-natter@z-tb" "$HOME/.local/share/applications/nerd-natter.desktop" \
+                     "$HOME/.config/autostart/nerd-natter.desktop"
+                 find "$HOME/.local/share/icons/hicolor" -name 'nerd-natter.*' -delete 2>/dev/null
+                 command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1
+                 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null
+                 true ;;
     capture-key) exec python3 "$P/nn_watch.py" --capture-key ;;
     stop)        stop_watcher; stop_server; true ;;
     restart)     "$0" stop; "$0" start "${2:-}" ;;

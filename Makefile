@@ -8,22 +8,15 @@
 #   make stop        stop dictation
 #   make uninstall   remove the applet, icons, menu entry and autostart entry
 #   make test        run the tests (no Docker, microphone or desktop needed)
+#   make push        git push
+#   make tag         tag and release the version in the VERSION file (uses the gh tool)
 #
 # First time? ./install.sh asks questions and sets everything up for you.
 
 CTL = $(CURDIR)/nn-ctl
-APPLET_UUID = nerd-natter@z-tb
-APPLET_DIR  = $(HOME)/.local/share/cinnamon/applets
-ICON_DIR    = $(HOME)/.local/share/icons/hicolor
-LAUNCHER    = $(HOME)/.local/share/applications/nerd-natter.desktop
-AUTOSTART   = $(HOME)/.config/autostart/nerd-natter.desktop
-CONF_DIR    = $(HOME)/.config/nerd-natter
-# Names used before the project was called Nerd Natter (removed on install and uninstall)
-OLD = $(APPLET_DIR)/ptt@nerd-dictation $(APPLET_DIR)/nn@nerd-natter $(HOME)/.local/share/applications/nerd-dictation-ptt.desktop \
-      $(HOME)/.config/autostart/nerd-dictation-ptt.desktop
 
 .DEFAULT_GOAL := help
-.PHONY: help build install run stop uninstall status logs test
+.PHONY: help build install run stop uninstall status logs test push tag
 
 help:
 	@sed -n 's/^#   make /  make /p' $(firstword $(MAKEFILE_LIST))
@@ -33,33 +26,7 @@ build:
 	@if [ "$$($(CTL) get RUN_MODE)" = venv ]; then $(CTL) setup-venv; else $(CTL) build; fi
 
 install:
-	chmod 700 $(CTL) $(CURDIR)/install.sh $(CURDIR)/nn_watch.py   # only you can run the scripts
-	@bash $(CTL) sync-version >/dev/null
-	rm -f $(OLD)
-	-find $(ICON_DIR) -name 'nerd-dictation-ptt.*' -delete
-	mkdir -p $(APPLET_DIR) $(ICON_DIR) $(CONF_DIR) $(dir $(LAUNCHER))
-	cp -r $(CURDIR)/icons/hicolor/. $(ICON_DIR)/
-	-gtk-update-icon-cache -f -t $(ICON_DIR)
-	ln -sfn $(CURDIR)/applet/$(APPLET_UUID) $(APPLET_DIR)/$(APPLET_UUID)
-	test -f $(CONF_DIR)/config.env || printf '%s\n' \
-		'# Nerd Natter settings. The applet Configure window edits this file too.' \
-		'PROJECT_DIR=$(CURDIR)' > $(CONF_DIR)/config.env
-	printf '%s\n' \
-		'[Desktop Entry]' \
-		'Type=Application' \
-		'Name=Nerd Natter' \
-		'Comment=nerd-dictation push-to-talk' \
-		"Exec=bash '$(CTL)' start" \
-		'Icon=nerd-natter' \
-		'Terminal=false' \
-		'Categories=Utility;Accessibility;' \
-		'Actions=Stop;' \
-		'' \
-		'[Desktop Action Stop]' \
-		'Name=Stop Nerd Natter' \
-		"Exec=bash '$(CTL)' stop" \
-		> $(LAUNCHER)
-	-update-desktop-database $(dir $(LAUNCHER))
+	@$(CTL) install-applet
 	@echo "Installed. Add the applet: right-click the panel > Applets > Nerd Natter."
 	@echo "Not listed? Reload Cinnamon (Alt+F2, r, Enter)."
 
@@ -69,12 +36,9 @@ run:
 stop:
 	@$(CTL) stop
 
-uninstall: stop
-	rm -f $(APPLET_DIR)/$(APPLET_UUID) $(LAUNCHER) $(AUTOSTART) $(OLD)
-	-find $(ICON_DIR) \( -name 'nerd-natter.*' -o -name 'nerd-dictation-ptt.*' \) -delete
-	-gtk-update-icon-cache -f -t $(ICON_DIR)
-	-update-desktop-database $(dir $(LAUNCHER))
-	@echo "Removed. Your settings ($(CONF_DIR)) and models were left alone."
+uninstall:
+	@$(CTL) uninstall-applet
+	@echo "Removed. Your settings (~/.config/nerd-natter) and models were left alone."
 
 status:
 	@$(CTL) status
@@ -84,3 +48,18 @@ logs:
 
 test:
 	@python3 -m unittest discover -s tests -v
+
+push:
+	git push
+
+# Makes a GitHub release, and the tag with it, named after the VERSION file (0.7.2 gives v0.7.2).
+# Push first: the tag goes on what GitHub has, and the tag is never moved once it exists.
+tag:
+	@v=v$$(cat VERSION); \
+	if git rev-parse -q --verify "refs/tags/$$v" >/dev/null || git ls-remote --exit-code --tags origin "refs/tags/$$v" >/dev/null 2>&1; then \
+		echo "$$v already exists. Change the VERSION file for a new release."; exit 1; fi; \
+	if [ -n "$$(git status --porcelain)" ]; then echo "You have changes that are not committed yet."; exit 1; fi; \
+	if [ -n "$$(git log '@{u}..HEAD' 2>/dev/null)" ]; then echo "Some commits are not pushed yet. Run: make push"; exit 1; fi; \
+	gh release create "$$v" --generate-notes --title "Nerd Natter $$v"
+
+# vim: set noexpandtab tabstop=8 shiftwidth=8:

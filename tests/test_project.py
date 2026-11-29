@@ -176,3 +176,22 @@ class Installer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InstallApplet(unittest.TestCase):
+    """make install and install.sh both run `nn-ctl install-applet`: try it in an empty home."""
+
+    def test_install_then_uninstall(self):
+        with helpers.tempdir() as home:
+            os.makedirs(os.path.join(home, "run"))
+            r = ctl("install-applet", home=home)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            applet = os.path.join(home, ".local/share/cinnamon/applets/nerd-natter@z-tb")
+            self.assertTrue(os.path.islink(applet))
+            self.assertEqual(os.path.realpath(applet), os.path.realpath(helpers.path("applet/nerd-natter@z-tb")))
+            self.assertIn("PROJECT_DIR=" + helpers.ROOT, read(home, ".config/nerd-natter/config.env"))
+            self.assertIn("nn-ctl' start", read(home, ".local/share/applications/nerd-natter.desktop"))
+            r = ctl("uninstall-applet", home=home)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.lexists(applet))
+            self.assertTrue(os.path.exists(os.path.join(home, ".config/nerd-natter/config.env")))   # settings stay
