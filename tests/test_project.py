@@ -125,6 +125,21 @@ class Controller(unittest.TestCase):
         self.assertNotIn(" -p ", out)              # no published port
         self.assertNotIn("/tmp/agent", out)        # the SSH agent is not handed to the container
 
+    def test_an_old_rules_file_setting_is_pointed_out(self):
+        nd = os.path.join(self.home, "nd"); model = os.path.join(self.home, "m")
+        os.makedirs(os.path.join(model, "conf")); os.makedirs(nd)
+        helpers.fake_command(nd, "nerd-dictation")
+        old = os.path.join(self.home, "old-nn-config.py")
+        with open(old, "w") as f:
+            f.write("# an older copy\n")
+        for k, v in (("RUN_MODE", "docker"), ("NERD_DIR", nd), ("MODEL_DIR", model), ("NN_CONFIG", old)):
+            ctl("set", k, v, home=self.home)
+        r = ctl("start", env={"NN_DRYRUN": "1"}, home=self.home)
+        self.assertIn("not the nn-config.py in this project", r.stdout + r.stderr)
+        ctl("set", "NN_CONFIG", "", home=self.home)
+        r = ctl("start", env={"NN_DRYRUN": "1"}, home=self.home)
+        self.assertNotIn("not the nn-config.py in this project", r.stdout + r.stderr)
+
     def test_default_mode_reaches_the_container_and_the_panel_icon(self):
         nd = os.path.join(self.home, "nd"); model = os.path.join(self.home, "m")
         os.makedirs(os.path.join(model, "conf")); os.makedirs(nd)
@@ -141,7 +156,7 @@ class Controller(unittest.TestCase):
         os.makedirs(bin_)
         helpers.fake_command(bin_, "xdotool", output="Gnome-terminal")
         r = ctl("detect", "0", env={"PATH": bin_ + ":" + os.environ["PATH"]}, home=self.home)
-        self.assertIn('window class is "Gnome-terminal"', r.stdout)
+        self.assertIn('window class is "gnome-terminal"', r.stdout)
         self.assertIn("command auto", r.stdout)
 
     def test_detect_says_when_xdotool_is_missing(self):
@@ -195,3 +210,20 @@ class InstallApplet(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertFalse(os.path.lexists(applet))
             self.assertTrue(os.path.exists(os.path.join(home, ".config/nerd-natter/config.env")))   # settings stay
+
+
+class SetMode(unittest.TestCase):
+    """The panel menu runs `nn-ctl set-mode`: it must save the setting and write the mode file."""
+
+    def test_set_mode_saves_and_tells_the_service(self):
+        with helpers.tempdir() as home:
+            state = os.path.join(home, "run", "nerd-natter", "mode")
+            for mode, written in (("command", "shell default"), ("text", "prose default"), ("auto", "")):
+                r = ctl("set-mode", mode, home=home)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(read(state), written, mode)
+                self.assertIn("NN_DEFAULT_MODE=" + mode, read(home, ".config/nerd-natter/config.env"))
+
+    def test_set_mode_rejects_nonsense(self):
+        with helpers.tempdir() as home:
+            self.assertNotEqual(ctl("set-mode", "banana", home=home).returncode, 0)

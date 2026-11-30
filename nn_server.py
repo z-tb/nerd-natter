@@ -32,15 +32,15 @@ signals itself and then WAITS until the process really is stopped (state T in
 quick release and press can desynchronise it from nerd-dictation, and a slow
 flush of the last words gets typed after the next key press.
 
-nerd-dictation itself is run from a patched temporary copy (see PATCHES; your
-checkout is never modified):
+nerd-dictation itself is run from a patched temporary copy (the diff files in the
+patches folder, applied at start-up; your checkout is never modified):
   - suspend happens at a safe point in its main loop instead of inside the signal
     handler, where it could interrupt typing and leave stale text state behind
   - partial results are not typed (no typing and deleting while you speak, which
     shows as flicker); finished sentences are typed as soon as Vosk finalises
     them, and whatever is left when you release the key is typed then
-If an anchor is not found (a different nerd-dictation version) that patch is
-skipped and a warning is logged.
+A diff that does not fit (a different nerd-dictation version) is skipped and a warning is
+logged. `python3 nn_server.py --check-patches` tries them without starting anything.
 
 Environment:
   ND_SCRIPT, ND_COOKIE, ND_BEGIN_ARGS, NN_MODE, ND_DELAY_EXIT
@@ -52,9 +52,11 @@ Environment:
   NN_PING               keepalive interval for `watch` in seconds (10)
   NN_LIVE=1             type partial results live again (flicker returns)
   NN_PATCH=0            run the original nerd-dictation unpatched
+  NN_PATCH_DIR          folder with the *.patch files (the patches folder next to this file)
 """
 import os
 import queue
+import re
 import shlex
 import signal
 import socketserver
@@ -89,101 +91,96 @@ def log(msg):
     print(f"[nn] {msg}", flush=True)
 
 
-# --- patches for nerd-dictation (applied to a temporary copy) ---------------------
-PATCHES = [
-    ("finals-only flag",
-     "SIMULATE_INPUT_CODE_COMMAND = -1\n",
-     "SIMULATE_INPUT_CODE_COMMAND = -1\n\n"
-     "# nn patch: skip partial results, so nothing is typed and deleted again while speaking\n"
-     "FINALS_ONLY = bool(os.environ.get(\"NN_FINALS_ONLY\"))\n"),
-
-    ("finals-only check",
-     "    def handle_fn_wrapper(text: str, is_partial_arg: bool) -> None:\n"
-     "        nonlocal handled_any\n"
-     "        nonlocal text_prev\n",
-     "    def handle_fn_wrapper(text: str, is_partial_arg: bool) -> None:\n"
-     "        nonlocal handled_any\n"
-     "        nonlocal text_prev\n\n"
-     "        if is_partial_arg and FINALS_ONLY:\n"
-     "            return\n"),
-
-    ("suspend request flag",
-     "    def handle_sig_suspend_from_usr1(_signum: int, _frame: Optional[FrameType]) -> None:\n"
-     "        nonlocal suspend\n"
-     "        if suspend:\n"
-     "            return\n"
-     "        suspend = True\n"
-     "        do_suspend_pause()\n"
-     "        # Use when Py3.6 compatibility is dropped.\n"
-     "        # `signal.raise_signal(signal.SIGSTOP)`\n"
-     "        os.kill(os.getpid(), signal.SIGSTOP)\n",
-     "    suspend_pending = False\n\n"
-     "    def handle_sig_suspend_from_usr1(_signum: int, _frame: Optional[FrameType]) -> None:\n"
-     "        # nn patch: only flag the request. Suspending from inside the signal handler can\n"
-     "        # interrupt a typing call half way and leave stale text state behind, so the main\n"
-     "        # loop does the suspending at a safe point.\n"
-     "        nonlocal suspend_pending\n"
-     "        if suspend:\n"
-     "            return\n"
-     "        suspend_pending = True\n"),
-
-    ("suspend at safe point",
-     "        if suspend:\n"
-     "            continue\n"
-     "\n"
-     "        if idle_time > 0.0:\n",
-     "        if suspend_pending:\n"
-     "            suspend_pending = False\n"
-     "            suspend = True\n"
-     "            do_suspend_pause()\n"
-     "            os.kill(os.getpid(), signal.SIGSTOP)\n"
-     "            continue\n"
-     "\n"
-     "        if suspend:\n"
-     "            continue\n"
-     "\n"
-     "        if idle_time > 0.0:\n"),
-]
+# --- patches for nerd-dictation (diff files, applied to a temporary copy) ----------
+PATCH_SRC = os.environ.get("NN_PATCH_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "patches"))
+FINALS_FLAG = False   # set when the patched copy understands --finals-only
 
 
-def apply_patches(src):
-    """Returns (patched source, [(name, applied)]). A patch whose anchor is not found
-    exactly once is skipped, so a different nerd-dictation version never breaks."""
+def apply_diff(src, diff):
+    """Apply a unified diff (as written by diff -u or git diff) to text. Every hunk must
+    match exactly; it may sit a few lines away from where the diff says. Raises ValueError
+    when a hunk does not fit, so a different nerd-dictation version is skipped, never mangled."""
+    lines = src.split("\n")
+    hunks, cur = [], None
+    rows = diff.split("\n")
+    for n, raw in enumerate(rows):
+        if raw == "" and cur is not None and n < len(rows) - 1:
+            raw = " "                 # an empty line inside a hunk: editors strip the lone space
+        if raw.startswith("@@"):
+            m = re.match(r"@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@", raw)
+            if not m:
+                raise ValueError("bad hunk header: " + raw)
+            cur = {"hint": int(m.group(1)) - 1, "old": [], "new": []}
+            hunks.append(cur)
+        elif cur is not None and raw[:1] in (" ", "-", "+"):
+            if raw[0] != "+":
+                cur["old"].append(raw[1:])
+            if raw[0] != "-":
+                cur["new"].append(raw[1:])
+        # anything else (file headers, "\\ No newline", the blank line at the end) is ignored
+    if not hunks:
+        raise ValueError("no hunks in the diff")
+    shift = 0
+    pos = 0
+    for h in hunks:
+        old, new = h["old"], h["new"]
+        want = h["hint"] + shift
+        found = [i for i in range(pos, len(lines) - len(old) + 1) if lines[i:i + len(old)] == old]
+        if not found:
+            raise ValueError("a piece of the diff does not match: " + (old[0].strip() if old else "?"))
+        i = min(found, key=lambda x: abs(x - want))
+        lines[i:i + len(old)] = new
+        shift += len(new) - len(old) + (i - want)
+        pos = i + len(new)
+    return "\n".join(lines)
+
+
+def apply_patches(src, patch_dir=None):
+    """Returns (patched source, [(name, applied, reason)]), one entry per *.patch file in
+    patch order. A patch that does not fit is skipped and the others still apply."""
+    patch_dir = patch_dir or PATCH_SRC
     report = []
-    for name, old, new in PATCHES:
-        if src.count(old) == 1:
-            src = src.replace(old, new)
-            report.append((name, True))
-        else:
-            report.append((name, False))
+    try:
+        names = sorted(n for n in os.listdir(patch_dir) if n.endswith(".patch"))
+    except OSError as e:
+        return src, [("(patch folder)", False, f"cannot read {patch_dir}: {e}")]
+    for name in names:
+        try:
+            with open(os.path.join(patch_dir, name), encoding="utf-8") as fh:
+                src = apply_diff(src, fh.read())
+            report.append((name, True, ""))
+        except (OSError, ValueError) as e:
+            report.append((name, False, str(e)))
     return src, report
 
 
 def prepare_nd():
-    """Point ND at a patched temporary copy of nerd-dictation."""
-    global ND
+    """Point ND at a patched temporary copy of nerd-dictation. Returns True if all patches applied."""
+    global ND, FINALS_FLAG
     if not PATCH:
         log("patches disabled, running nerd-dictation as it is")
-        return
+        return True
     try:
         with open(ND, encoding="utf-8") as fh:
             src = fh.read()
     except OSError as e:
         log(f"cannot read {ND} to patch it: {e}")
-        return
+        return False
     patched, report = apply_patches(src)
-    for name, ok in report:
+    for name, ok, why in report:
         if not ok:
-            log(f"WARNING patch skipped, anchor not found (different nerd-dictation version?): {name}")
-    if not any(ok for _, ok in report):
-        return
+            log(f"WARNING patch skipped (a different nerd-dictation version?): {name}: {why}")
+    if not any(ok for _, ok, _ in report):
+        return False
     os.makedirs(PATCH_DIR, exist_ok=True)
     path = os.path.join(PATCH_DIR, "nerd-dictation")
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(patched)
     os.chmod(path, 0o755)
     ND = path
-    log("running patched copy: " + ", ".join(n for n, ok in report if ok))
+    FINALS_FLAG = '"--finals-only"' in patched
+    log("running patched copy: " + ", ".join(n for n, ok, _ in report if ok))
+    return all(ok for _, ok, _ in report)
 
 
 # --- /proc helpers ----------------------------------------------------------------
@@ -295,10 +292,7 @@ class Controller:
 
     # --- nerd-dictation process --------------------------------------------
     def nd_env(self):
-        env = dict(os.environ)
-        if not LIVE:
-            env["NN_FINALS_ONLY"] = "1"
-        return env
+        return dict(os.environ)
 
     def nd(self, *args, timeout=15):
         """Run a nerd-dictation sub-command (restart mode: end)."""
@@ -308,7 +302,8 @@ class Controller:
             raise RuntimeError((r.stderr or r.stdout).strip() or f"exit {r.returncode}")
 
     def begin_cmd(self, *extra):
-        return [sys.executable, ND, "begin", "--cookie", COOKIE, *extra, *BEGIN_ARGS]
+        finals = ["--finals-only"] if FINALS_FLAG and not LIVE else []
+        return [sys.executable, ND, "begin", "--cookie", COOKIE, *finals, *extra, *BEGIN_ARGS]
 
     def supervise(self):
         """Suspend mode: keep one suspended nerd-dictation process alive."""
@@ -514,6 +509,10 @@ class Server(socketserver.ThreadingUnixStreamServer):
 
 
 def main():
+    if "--check-patches" in sys.argv:
+        ok = prepare_nd()
+        print("all patches apply, patched copy: " + ND if ok else "some patches did not apply (see above)")
+        sys.exit(0 if ok else 1)
     prepare_nd()
     # A file socket instead of a network port: nothing can reach it from outside this
     # computer, only your own user can open it, and the container needs no network at all.

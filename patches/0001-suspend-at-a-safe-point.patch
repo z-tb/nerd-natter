@@ -1,0 +1,39 @@
+--- a/nerd-dictation
++++ b/nerd-dictation
+@@ -1144,15 +1144,16 @@
+         ps, stdout = recording_proc_start()
+         has_ps = True
+ 
++    suspend_pending = False
++
+     def handle_sig_suspend_from_usr1(_signum: int, _frame: Optional[FrameType]) -> None:
+-        nonlocal suspend
++        # Only flag the request. Suspending from inside the signal handler can
++        # interrupt a typing call half way and leave stale text state behind, so the main
++        # loop does the suspending at a safe point.
++        nonlocal suspend_pending
+         if suspend:
+             return
+-        suspend = True
+-        do_suspend_pause()
+-        # Use when Py3.6 compatibility is dropped.
+-        # `signal.raise_signal(signal.SIGSTOP)`
+-        os.kill(os.getpid(), signal.SIGSTOP)
++        suspend_pending = True
+ 
+     def handle_sig_resume_from_cont(_signum: int, _frame: Optional[FrameType]) -> None:
+         nonlocal suspend
+@@ -1197,6 +1198,13 @@
+         # and this look should not run.
+         # This check is simply done to prevent any logic running before the process is actually suspended,
+         # although in practice it doesn't look to be a problem.
++        if suspend_pending:
++            suspend_pending = False
++            suspend = True
++            do_suspend_pause()
++            os.kill(os.getpid(), signal.SIGSTOP)
++            continue
++
+         if suspend:
+             continue
+ 

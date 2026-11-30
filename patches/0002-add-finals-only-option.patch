@@ -1,0 +1,65 @@
+--- a/nerd-dictation
++++ b/nerd-dictation
+@@ -933,6 +933,7 @@
+     handle_fn: Callable[[int, str], None],
+     timeout: float,
+     idle_time: float,
++    finals_only: bool = False,
+     progressive: bool,
+     progressive_continuous: bool,
+     sample_rate: int,
+@@ -1025,6 +1026,10 @@
+         nonlocal handled_any
+         nonlocal text_prev
+ 
++        # Skip partial results: nothing is typed and then deleted again while speaking.
++        if finals_only and is_partial_arg:
++            return
++
+         # Simple deferred text input, just accumulate values in a list (finish entering text on exit).
+         if not progressive:
+             if is_partial_arg:
+@@ -1282,6 +1287,7 @@
+     numbers_no_suffix: bool = False,
+     timeout: float = 0.0,
+     idle_time: float = 0.0,
++    finals_only: bool = False,
+     delay_exit: float = 0.0,
+     punctuate_from_previous_timeout: float = 0.0,
+     config_override: Optional[str],
+@@ -1449,6 +1455,7 @@
+         input_method=input_method,
+         timeout=timeout,
+         idle_time=idle_time,
++        finals_only=finals_only,
+         progressive=progressive,
+         progressive_continuous=progressive_continuous,
+         exit_fn=exit_fn,
+@@ -1649,6 +1656,19 @@
+     )
+ 
+     subparse.add_argument(
++        "--finals-only",
++        dest="finals_only",
++        default=False,
++        action="store_true",
++        help=(
++            "Only type finished phrases, never partial results.\n"
++            "Nothing is typed and then deleted again while speaking, which avoids flicker\n"
++            "(at the cost of text appearing a phrase at a time)."
++        ),
++        required=False,
++    )
++
++    subparse.add_argument(
+         "--idle-time",
+         dest="idle_time",
+         default=0.1,
+@@ -1856,6 +1876,7 @@
+             numbers_no_suffix=args.numbers_no_suffix,
+             timeout=args.timeout,
+             idle_time=min(args.idle_time, 0.5),
++            finals_only=args.finals_only,
+             delay_exit=args.delay_exit,
+             punctuate_from_previous_timeout=args.punctuate_from_previous_timeout,
+             config_override=args.config,

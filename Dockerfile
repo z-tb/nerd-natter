@@ -13,6 +13,7 @@ RUN apt-get update && \
         vim \
         wget \
         xdotool \
+        x11-utils \
     && rm -rf /var/lib/apt/lists/*
 
 # Supplied by nn-ctl (and the Makefile) to match the host user's UID/GID.

@@ -8,6 +8,7 @@
 #   make stop        stop dictation
 #   make uninstall   remove the applet, icons, menu entry and autostart entry
 #   make test        run the tests (no Docker, microphone or desktop needed)
+#   make patch       check that the patches fit your nerd-dictation (it is never changed)
 #   make push        git push
 #   make tag         tag and release the version in the VERSION file (uses the gh tool)
 #
@@ -16,7 +17,7 @@
 CTL = $(CURDIR)/nn-ctl
 
 .DEFAULT_GOAL := help
-.PHONY: help build install run stop uninstall status logs test push tag
+.PHONY: help build install run stop uninstall status logs test patch push tag
 
 help:
 	@sed -n 's/^#   make /  make /p' $(firstword $(MAKEFILE_LIST))
@@ -48,6 +49,9 @@ logs:
 
 test:
 	@python3 -m unittest discover -s tests -v
+
+patch:
+	@$(CTL) patch
 
 push:
 	git push

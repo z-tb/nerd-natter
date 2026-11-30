@@ -1,10 +1,14 @@
 """The service's control socket: what the key watcher and the applet talk to."""
 import os
+import shutil
 import socket
 import stat
+import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import helpers
@@ -121,22 +125,69 @@ class ControlSocket(unittest.TestCase):
 
 
 class PatchesToNerdDictation(unittest.TestCase):
+    """nerd-dictation is patched from the diff files in patches/, on a copy, at start-up."""
+
     def setUp(self):
         self.m = helpers.load("nn_server.py")
 
+    def test_the_patch_files_are_there(self):
+        names = sorted(n for n in os.listdir(helpers.path("patches")) if n.endswith(".patch"))
+        self.assertEqual(len(names), 2, names)
+
     def test_an_unknown_version_is_skipped_not_broken(self):
         source = "print('some other nerd-dictation')\n"
-        patched, report = self.m.apply_patches(source)
+        patched, report = self.m.apply_patches(source, helpers.path("patches"))
         self.assertEqual(patched, source)
-        self.assertTrue(report and not any(ok for _, ok in report))
+        self.assertTrue(report and not any(ok for _, ok, _ in report))
+
+    def test_a_missing_folder_changes_nothing(self):
+        patched, report = self.m.apply_patches("x\n", "/nonexistent/patches")
+        self.assertEqual(patched, "x\n")
+        self.assertFalse(report[0][1])
+
+    DIFF = "--- a/f\n+++ b/f\n@@ -3,4 +3,5 @@\n c\n-d\n+D\n+D2\n \n e\n"
+
+    def test_a_hunk_may_sit_away_from_where_the_diff_says(self):
+        src = "x\ny\nz\nw\nc\nd\n\ne\nend\n"      # the block is two lines further down
+        self.assertEqual(self.m.apply_diff(src, self.DIFF), "x\ny\nz\nw\nc\nD\nD2\n\ne\nend\n")
+
+    def test_a_blank_context_line_survives_editors_stripping_the_space(self):
+        stripped = self.DIFF.replace("+D2\n \n", "+D2\n\n")
+        src = "a\nb\nc\nd\n\ne\n"
+        self.assertEqual(self.m.apply_diff(src, stripped), "a\nb\nc\nD\nD2\n\ne\n")
+
+    def test_a_hunk_that_does_not_fit_raises(self):
+        with self.assertRaises(ValueError):
+            self.m.apply_diff("nothing like it\n", self.DIFF)
+
+    def test_finals_only_flag_is_passed_only_when_it_is_understood(self):
+        c = self.m.Controller.__new__(self.m.Controller)
+        with mock.patch.object(self.m, "FINALS_FLAG", True), mock.patch.object(self.m, "LIVE", False):
+            self.assertIn("--finals-only", c.begin_cmd())
+        with mock.patch.object(self.m, "FINALS_FLAG", False), mock.patch.object(self.m, "LIVE", False):
+            self.assertNotIn("--finals-only", c.begin_cmd())     # an unpatched nerd-dictation would refuse it
+        with mock.patch.object(self.m, "FINALS_FLAG", True), mock.patch.object(self.m, "LIVE", True):
+            self.assertNotIn("--finals-only", c.begin_cmd())
 
     @unittest.skipUnless(os.environ.get("NN_TEST_ND") and os.path.isfile(os.environ.get("NN_TEST_ND", "")),
                          "set NN_TEST_ND=/path/to/nerd-dictation (the file) to check the real one")
     def test_all_patches_apply_to_the_tested_version(self):
         with open(os.environ["NN_TEST_ND"], encoding="utf-8") as f:
-            patched, report = self.m.apply_patches(f.read())
-        self.assertEqual([n for n, ok in report if not ok], [], "patches that no longer apply")
+            patched, report = self.m.apply_patches(f.read(), helpers.path("patches"))
+        self.assertEqual([(n, why) for n, ok, why in report if not ok], [], "patches that no longer apply")
         compile(patched, "nerd-dictation", "exec")   # and the result is still valid Python
+        self.assertIn('"--finals-only"', patched)
+
+    @unittest.skipUnless(shutil.which("patch") and os.environ.get("NN_TEST_ND") and os.path.isfile(os.environ.get("NN_TEST_ND", "")),
+                         "needs the patch tool and NN_TEST_ND")
+    def test_the_diffs_are_ordinary_diffs(self):
+        """The same files must work with GNU patch, so they can be sent to nerd-dictation."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(os.environ["NN_TEST_ND"], os.path.join(tmp, "nerd-dictation"))
+            for name in sorted(os.listdir(helpers.path("patches"))):
+                with open(helpers.path("patches/" + name)) as f:
+                    r = subprocess.run(["patch", "-p1", "--fuzz=0"], cwd=tmp, stdin=f, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, name + r.stdout + r.stderr)
 
 
 if __name__ == "__main__":
