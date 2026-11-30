@@ -1,16 +1,37 @@
+Suspend at a safe point instead of inside the signal handler
+
+SIGUSR1 (and Ctrl+Z) suspend the recording. The handler suspended straight away, calling
+do_suspend_pause(), which flushes the last recognition result through handle_fn_wrapper().
+Python runs signal handlers in the main thread between any two statements, so this can happen
+while handle_fn_wrapper() is already part way through: after it has typed text but before it
+has updated text_prev. The flush then works from a stale text_prev, deleting the wrong number
+of characters, so earlier text is left behind or the wrong text is removed.
+
+The handler now only sets a flag. The main loop checks it at the top of each pass, when nothing
+is half way through, and does the suspend there. Behaviour is otherwise unchanged: the same
+steps run, just from a safe place.
+
+Written against commit 41f372789c640e01bb6650339a78312661530843.
+
 --- a/nerd-dictation
 +++ b/nerd-dictation
-@@ -1144,15 +1144,16 @@
+@@ -1144,15 +1144,22 @@
          ps, stdout = recording_proc_start()
          has_ps = True
  
++    # Set by the signal handler below, acted on by the main loop (see the comment in the handler).
 +    suspend_pending = False
 +
      def handle_sig_suspend_from_usr1(_signum: int, _frame: Optional[FrameType]) -> None:
 -        nonlocal suspend
-+        # Only flag the request. Suspending from inside the signal handler can
-+        # interrupt a typing call half way and leave stale text state behind, so the main
-+        # loop does the suspending at a safe point.
++        # Only record that a suspend was asked for; the main loop does the actual suspending.
++        #
++        # A Python signal handler runs in the main thread between any two statements, which
++        # can be in the middle of handle_fn_wrapper(), after it has typed text but before it has
++        # updated `text_prev`. do_suspend_pause() calls handle_fn_wrapper() again to flush the
++        # last result, and with `text_prev` out of date it deletes the wrong number of characters:
++        # text typed earlier is left behind, or the wrong text is removed. Doing the suspend from the
++        # main loop, between results, means it never interrupts an update half way.
 +        nonlocal suspend_pending
          if suspend:
              return
@@ -23,10 +44,12 @@
  
      def handle_sig_resume_from_cont(_signum: int, _frame: Optional[FrameType]) -> None:
          nonlocal suspend
-@@ -1197,6 +1198,13 @@
+@@ -1197,6 +1204,15 @@
          # and this look should not run.
          # This check is simply done to prevent any logic running before the process is actually suspended,
          # although in practice it doesn't look to be a problem.
++        # The suspend asked for by the signal handler above. Here nothing is half way through
++        # handling a result, so flushing the last result and stopping is safe.
 +        if suspend_pending:
 +            suspend_pending = False
 +            suspend = True
