@@ -1,5 +1,6 @@
 import io
 import os
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -153,6 +154,93 @@ class TabInText(unittest.TestCase):
         m = fresh()
         self.assertEqual(m.prose("hello tab key world"), "hello\t world")
         self.assertEqual(m.prose("open a new tab"), "open a new tab")
+
+
+class WindowFromPanelApplet(unittest.TestCase):
+    """When xdotool cannot see the focused window (inside the container), use what the applet wrote."""
+
+    def setUp(self):
+        self.tmp = helpers.tempdir()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = os.path.join(self.tmp.name, "state")
+        os.makedirs(self.state)
+        env = {"PATH": self.tmp.name, "NN_STATE_DIR": self.state}   # no xdotool on this PATH
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        quiet = mock.patch("sys.stderr", io.StringIO())
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        self.m = fresh()
+
+    def test_the_applet_wins_over_a_confused_xdotool(self):
+        helpers.fake_command(self.tmp.name, "xdotool", output="Navigator")
+        with open(os.path.join(self.state, "window"), "w") as f:
+            f.write("xterm")
+        self.m._class_cache.update(at=0.0, value="")
+        self.assertEqual(self.m.active_class(), "xterm")
+
+    def test_an_old_xdotool_is_helped_by_xprop(self):
+        folder = self.tmp.name
+        with open(os.path.join(folder, "xdotool"), "w") as f:
+            f.write("#!/bin/sh\n[ \"$2\" = getwindowclassname ] && { echo 'xdotool: Unknown command: getwindowclassname' >&2; exit 1; }\necho 4242\n")
+        helpers.fake_command(folder, "xprop", output='WM_CLASS(STRING) = "xterm", "XTerm"')
+        os.chmod(os.path.join(folder, "xdotool"), 0o755)
+        self.m._class_cache.update(at=0.0, value="")
+        self.assertEqual(self.m.active_class(), "xterm")
+
+    def test_odd_characters_in_a_class_are_dropped(self):
+        helpers.fake_command(self.tmp.name, "xdotool", output="\x1b\u200b\n")
+        self.m._class_cache.update(at=0.0, value="")
+        self.assertEqual(self.m.active_class(), "")
+
+    def test_uses_the_file_when_xdotool_cannot_say(self):
+        with open(os.path.join(self.state, "window"), "w") as f:
+            f.write("XTerm\n")
+        self.m._class_cache.update(at=0.0, value="")
+        self.assertEqual(self.m.active_class(), "xterm")
+        self.m._class_cache.update(at=0.0, value="")
+        self.assertEqual(self.m.nerd_dictation_process("double quote hi double quote"), '"hi"')
+
+    def test_no_file_and_no_xdotool_means_text(self):
+        self.m._class_cache.update(at=0.0, value="")
+        self.assertEqual(self.m.active_class(), "")
+        self.assertEqual(self.m.nerd_dictation_process("question mark"), "?")
+
+    def run_mode(self, *args):
+        return subprocess.run([sys.executable, helpers.path("nn-config.py"), "--mode", *args],
+                              capture_output=True, text=True, env=dict(os.environ, NN_STATE_DIR=self.state))
+
+    def test_the_applet_tells_the_service_which_window_has_focus(self):
+        r = self.run_mode("XTerm", "--report")
+        self.assertEqual(r.stdout.strip(), "command auto", r.stderr)
+        with open(os.path.join(self.state, "window")) as f:
+            self.assertEqual(f.read(), "xterm")
+
+    def test_just_asking_does_not_change_what_the_service_believes(self):
+        self.run_mode("x")                      # nn-ctl check and detect ask like this
+        self.assertFalse(os.path.exists(os.path.join(self.state, "window")))
+
+    def test_an_error_message_is_never_taken_for_a_window(self):
+        self.run_mode("xdotool: unknown command: getwindowclassname", "--report")
+        self.assertFalse(os.path.exists(os.path.join(self.state, "window")))
+        with open(os.path.join(self.state, "window"), "w") as f:     # even if one got into the file
+            f.write("xdotool: unknown command: getwindowclassname")
+        self.m._class_cache.update(at=0.0, value="")
+        self.assertEqual(self.m.active_class(), "")
+
+    def test_window_option_prints_the_class(self):
+        helpers.fake_command(self.tmp.name, "xdotool", output="XTerm")
+        r = subprocess.run([sys.executable, helpers.path("nn-config.py"), "--window"], capture_output=True, text=True,
+                           env=dict(os.environ, PATH=self.tmp.name))
+        self.assertEqual(r.stdout.strip(), "xterm")
+
+    def test_files_are_replaced_in_one_step(self):
+        path = os.path.join(self.state, "mode")
+        self.m._write_file(path, "shell voice")
+        self.m._write_file(path, "")
+        self.assertEqual(os.listdir(self.state), ["mode"])      # no leftover temporary file
+        self.assertEqual(open(path).read(), "")
 
 
 class ModeFromPanelMenu(unittest.TestCase):

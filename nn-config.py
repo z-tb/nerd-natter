@@ -128,31 +128,76 @@ COMPOUNDS = [
 SEPARATORS = {"pipe", "ampersand", "semicolon", "sudo", "time", "xargs", "watch", "nohup", "env"}
 
 
-_class_cache = {"at": 0.0, "value": "", "warned": False}
+_class_cache = {"at": 0.0, "value": "", "source": "", "warned": False}
+
+
+def _clean(text):
+    return "".join(ch for ch in text if ch.isprintable()).strip().lower()
+
+
+def _class_with_xprop():
+    """The same answer for an older xdotool: its window id, then the class from xprop."""
+    try:
+        wid = subprocess.run(["xdotool", "getactivewindow"], capture_output=True, text=True, timeout=1).stdout.strip()
+        if not wid:
+            return "", ""
+        out = subprocess.run(["xprop", "-id", wid, "WM_CLASS"], capture_output=True, text=True, timeout=1).stdout
+        names = re.findall(r'"([^"]*)"', out)          # WM_CLASS(STRING) = "xterm", "XTerm"
+        return (_clean(names[-1]) if names else ""), "xdotool and xprop"
+    except Exception:
+        return "", ""
+
+
+def _valid_class(text):
+    """A window class is a short word like xterm or gnome-terminal-server: never an error message."""
+    return bool(re.fullmatch(r"[\w.+\- ]{1,64}", text)) and "xdotool" not in text
+
+
+def _ask_window_system():
+    """(class, where from, what went wrong) straight from the window system."""
+    try:
+        out = subprocess.run(["xdotool", "getactivewindow", "getwindowclassname"],
+                             capture_output=True, text=True, timeout=1)
+    except Exception as e:
+        return "", "", str(e)
+    value = _clean(out.stdout)
+    why = ((out.stderr or "nothing").strip().splitlines() or ["nothing"])[0]
+    if value:
+        return value, "xdotool", ""
+    if "nknown command" in out.stderr:        # an older xdotool without getwindowclassname
+        value, source = _class_with_xprop()
+        if value:
+            return value, source, ""
+    return "", "", why
 
 
 def active_class():
-    # Called for every recognition update, so don't start xdotool each time
+    # Called for every recognition update, so don't start anything each time
     now = time.monotonic()
     if now - _class_cache["at"] < 0.5:
         return _class_cache["value"]
+    value, source, why = "", "", ""
+    # 1. What the panel applet reported. It runs on your desktop and writes the focused window's
+    #    class to a file each time the focus changes. It is the same answer the coloured line shows,
+    #    and a container cannot always see the desktop's windows properly.
     try:
-        out = subprocess.run(
-            ["xdotool", "getactivewindow", "getwindowclassname"],
-            capture_output=True, text=True, timeout=1,
-        )
-        value = out.stdout.strip().lower()
-        if not value and not _class_cache["warned"]:
-            _class_cache["warned"] = True
-            log("could not read the focused window (xdotool said: %s). Terminals cannot be "
-                "recognised until this works. Say \"command mode\" to switch by hand."
-                % ((out.stderr or "nothing").strip().splitlines() or ["nothing"])[0])
-    except Exception as e:
-        value = ""
-        if not _class_cache["warned"]:
-            _class_cache["warned"] = True
-            log("could not run xdotool to read the focused window: %s" % e)
-    _class_cache.update(at=now, value=value)
+        with open(_window_file()) as f:
+            value = _clean(f.read())
+        if _valid_class(value):
+            source = "panel applet"
+        else:
+            value = ""
+    except OSError:
+        pass
+    # 2. Otherwise ask the window system ourselves (no applet running, for example)
+    if not value:
+        value, source, why = _ask_window_system()
+    if not value and not _class_cache["warned"]:
+        _class_cache["warned"] = True
+        log("could not read the focused window (%s) and the panel applet has not reported one. "
+            "Terminals cannot be recognised until this works. Say \"command mode\" to "
+            "switch by hand." % why)
+    _class_cache.update(at=now, value=value, source=source if value else "")
     return value
 
 
@@ -173,13 +218,27 @@ def _state_file():
     return os.path.join(folder, "mode")
 
 
+def _write_file(path, text):
+    """Replace a small file in one step, so nobody ever reads it half written (empty means
+    "automatic", so a half written mode file could flip the mode for a moment)."""
+    import os
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def _save_forced():
     # lets the panel icon show a mode you chose by voice; failing to write is harmless
     try:
-        with open(_state_file(), "w") as f:
-            f.write(("%s voice" % _forced) if _forced else "")
+        _write_file(_state_file(), ("%s voice" % _forced) if _forced else "")
     except OSError:
         pass
+
+
+def _window_file():
+    import os
+    return os.path.join(os.path.dirname(_state_file()), "window")
 
 
 def _read_state():
@@ -232,7 +291,8 @@ def current_mode():
         _logged["key"] = key
         why = ("chosen by voice or by your default setting" if _forced else "terminal window" if mode == "shell"
                else "not a known terminal" if cls else "focused window unknown")
-        log('window class "%s": %s mode (%s)' % (cls, "command" if mode == "shell" else "text", why))
+        log('window class "%s"%s: %s mode (%s)' % (
+            cls, " from the %s" % _class_cache["source"] if cls else "", "command" if mode == "shell" else "text", why))
     return mode
 
 
@@ -422,8 +482,18 @@ load_user_rules()
 
 if __name__ == "__main__":
     import sys as _sys
+    if len(_sys.argv) >= 2 and _sys.argv[1] == "--window":
+        # Which window has the focus, as the window system itself says (used by nn-ctl detect)
+        _found, _how, _why = _ask_window_system()
+        print(_found if _found else "unknown (%s)" % _why)
+        raise SystemExit(0)
     if len(_sys.argv) >= 2 and _sys.argv[1] == "--mode":
         # Used by the panel icon: which mode would a window of this class be typed in?
+        if "--report" in _sys.argv and len(_sys.argv) > 2 and _valid_class(_sys.argv[2].lower()):
+            try:     # the panel applet tells the service which window has the focus
+                _write_file(_window_file(), _sys.argv[2].lower())
+            except OSError:
+                pass
         _mode, _who = _read_state()
         print(*mode_for(_sys.argv[2] if len(_sys.argv) > 2 else "", _mode, _who or "voice"))
         raise SystemExit(0)

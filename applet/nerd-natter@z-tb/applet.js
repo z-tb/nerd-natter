@@ -42,6 +42,7 @@ class NnApplet extends Applet.IconApplet {
         this.gen = 0;             // invalidates callbacks of an old connection
         this.retryId = 0;
         this.destroyed = false;
+        this.modeEpoch = 0;
         this.orientation = orientation;
         this.reminderId = 0;      // timer for the hands-free reminder beep
         this.volumeId = 0;        // debounce timer for the volume preview
@@ -190,7 +191,7 @@ class NnApplet extends Applet.IconApplet {
         this._mark(this.talkItems.ptt, !hf);
         this._mark(this.talkItems.handsfree, hf);
         let mode = this.typing ? (this.typing.by === 'auto' ? 'auto' : this.typing.mode)
-                               : (this.defaultMode || 'auto');
+                               : (this.appliedMode || this.defaultMode || 'auto');
         for (let key of Object.keys(this.modeItems))
             this._mark(this.modeItems[key], key === mode);
     }
@@ -204,57 +205,47 @@ class NnApplet extends Applet.IconApplet {
         this._updateMenuMarks();
     }
 
+    // How words are typed. One rule keeps the menu, Configure and your voice from fighting:
+    // nn-ctl set-mode is the only thing that saves a pick, and the mode file is the only place
+    // the service reads it from. We never save a mode that was worked out from an answer that
+    // may be older than your last pick (modeEpoch counts the picks).
     _chooseMode(mode) {
-        this.defaultMode = mode;
-        // Setting a bound property from code does not always call the binding's callback, so
-        // do the work here as well. Doing it twice is harmless.
-        this._onDefaultModeChanged();
-    }
-
-    // The setting changed (menu, Configure, or config.env edited by hand): remember it for the
-    // next start (config.env) and use it right away. The service looks at the mode file before
-    // typing each phrase.
-    _onDefaultModeChanged() {
-        this._queueConfigWrite();
-        if (!this.persistingVoice) {
-            let mode = this.defaultMode || 'auto';
-            try {
-                let dir = GLib.path_get_dirname(SOCKET_PATH);
-                GLib.mkdir_with_parents(dir, 0o700);
-                GLib.file_set_contents(dir + '/mode',
-                    mode === 'command' ? 'shell default' : mode === 'text' ? 'prose default' : '');
-            } catch (e) {
-                global.logError('Nerd Natter: could not save the typing mode: ' + e);
-            }
-        }
-        if (!this.persistingVoice)
-            this.typing = null;      // forget the old answer so the menu shows the new pick at once
-        this._queueModeRefresh();
+        this.modeEpoch++;
+        this._rememberMode(mode);
+        this.typing = null;          // show the new pick at once, not the old answer
         this._updateMenuMarks();
+        this._ctl(['set-mode', mode], false, () => this._refreshMode());
     }
 
-    // "command mode", "text mode" and "automatic mode" are spoken, and the service records them in
-    // the mode file. Copy that into the saved setting, so a voice switch also survives a restart.
-    _persistVoiceMode() {
-        let mode;
-        try {
-            let [ok, bytes] = GLib.file_get_contents(GLib.path_get_dirname(SOCKET_PATH) + '/mode');
-            if (!ok)
-                return;
-            let parts = imports.byteArray.toString(bytes).trim().split(/\s+/).filter(x => x);
-            if (parts.length === 0)
-                mode = 'auto';                 // "automatic mode" leaves the file empty
-            else if (parts[1] === 'voice')
-                mode = parts[0] === 'shell' ? 'command' : parts[0] === 'prose' ? 'text' : null;
-            else
-                return;                        // set by the menu or Configure: already saved
-        } catch (e) {
-            return;                            // no file yet
-        }
-        if (mode && mode !== (this.defaultMode || 'auto')) {
-            this.persistingVoice = true;       // keep the file as it is, so the icon still says "by voice"
-            try { this.defaultMode = mode; } finally { this.persistingVoice = false; }
-        }
+    // Keep the Configure box and our own idea of the saved mode in step, without it counting as a
+    // change made in Configure.
+    _rememberMode(mode) {
+        this.appliedMode = mode;
+        this.modePickAt = Date.now();
+        this.syncing = true;
+        try { this.defaultMode = mode; } finally { this.syncing = false; }
+    }
+
+    // The mode box in Configure was changed (or its value came back from the settings file).
+    _onDefaultModeChanged() {
+        let mode = this.defaultMode || 'auto';
+        if (this.syncing || mode === this.appliedMode)
+            return;
+        this._chooseMode(mode);
+    }
+
+    // "command mode", "text mode" and "automatic mode" are spoken, and show up here as a mode
+    // chosen "by voice" (or, for automatic, as following the window although the saved mode
+    // is something else). Save that as the new mode, so it survives a restart too.
+    _syncVoiceMode(epoch) {
+        if (epoch !== this.modeEpoch || this.appliedMode === undefined || !this.typing)
+            return;
+        let want = this.typing.by === 'voice' ? this.typing.mode
+                 : this.typing.by === 'auto' ? 'auto' : null;
+        if (!want || want === this.appliedMode)
+            return;
+        this._rememberMode(want);
+        this._ctl(['set', 'NN_DEFAULT_MODE', want], true);   // saved only: the file already says it
     }
 
     // --- project directory and make targets ------------------------------------
@@ -315,7 +306,7 @@ class NnApplet extends Applet.IconApplet {
         if (dir)
             managed.PROJECT_DIR = dir;
         managed.NN_LIVE = this.liveText ? '1' : '0';
-        managed.NN_DEFAULT_MODE = this.defaultMode || 'auto';
+        managed.NN_DEFAULT_MODE = this.appliedMode || this.defaultMode || 'auto';
         managed.NN_REMAP_KEY = this.remapKey ? 'F13' : '';
         if (this.beepLeadMs !== undefined)
             managed.BEEP_LEAD = String(this.beepLeadMs / 1000);
@@ -499,7 +490,11 @@ class NnApplet extends Applet.IconApplet {
         put('nnArgs', cfg.NN_ARGS);
         put('keycodes', cfg.NN_KEYCODES);
         put('liveText', cfg.NN_LIVE === '1');
-        put('defaultMode', cfg.NN_DEFAULT_MODE || 'auto');
+        // an answer read just before a pick was saved is out of date: do not let it undo the pick
+        if (!this.modePickAt || Date.now() - this.modePickAt > 3000) {
+            this.appliedMode = cfg.NN_DEFAULT_MODE || 'auto';
+            put('defaultMode', this.appliedMode);
+        }
         put('remapKey', !!cfg.NN_REMAP_KEY);
         if (cfg.BEEP_LEAD && !isNaN(parseFloat(cfg.BEEP_LEAD)))
             put('beepLeadMs', Math.round(parseFloat(cfg.BEEP_LEAD) * 1000));
@@ -752,8 +747,6 @@ class NnApplet extends Applet.IconApplet {
     _refreshMode() {
         if (this.destroyed)
             return;
-        if (this.state !== 'offline')
-            this._persistVoiceMode();
         if (this.modeIndicator === 'off' || this.state === 'offline') {
             this.typing = null;
             this._updateUi();
@@ -763,11 +756,12 @@ class NnApplet extends Applet.IconApplet {
         let rules = this._fsPath(this.nnConfig) || (dir ? dir + '/nn-config.py' : '');
         if (!rules)
             return;
+        let epoch = this.modeEpoch;
         let win = global.display.focus_window;
         let cls = win ? (win.get_wm_class() || '') : '';
         try {
             let proc = new Gio.Subprocess({
-                argv: ['python3', rules, '--mode', cls.toLowerCase()],
+                argv: ['python3', rules, '--mode', cls.toLowerCase(), '--report'],
                 flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
             });
             proc.init(null);
@@ -778,8 +772,10 @@ class NnApplet extends Applet.IconApplet {
                 this.typing = (p.get_successful() && mode) ? { mode: mode, by: by || 'auto' } : null;
                 if (!this.typing)
                     global.logError('Nerd Natter: could not read the typing mode from ' + rules);
-                if (!this.destroyed)
+                if (!this.destroyed) {
                     this._updateUi();
+                    this._syncVoiceMode(epoch);
+                }
             });
         } catch (e) {
             this.typing = null;

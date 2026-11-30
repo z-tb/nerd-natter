@@ -237,6 +237,12 @@ the window was not recognised as a terminal. Two fixes:
 - Or find the window's class by running `xdotool getactivewindow getwindowclassname` in it,
   and add that name to `TERMINALS` in nn-config.py.
 
+The service runs in a container that may not be able to see which window has the focus, so the
+panel applet tells it: each time the focus changes, the applet records the window's class and
+the service uses that when it cannot see for itself. The coloured line on the icon uses the same
+answer, so what the line shows is what gets typed. If they ever disagree, `docker logs
+nerd-natter 2>&1 | grep nn-config | tail` says which window class and mode the service used and why.
+
 The service log says which mode each window was typed in. To try the rules without speaking:
 
     python3 nn-config.py "ls slash e t c"
@@ -312,6 +318,7 @@ The Makefile wraps the same things:
     make stop        stop dictation
     make uninstall   remove the applet, icons and menu entries (settings are kept)
     make test        run the tests (no Docker, microphone or desktop needed)
+    make patch       check that the patches fit your nerd-dictation (it is never changed)
     make push        git push
     make tag         make a GitHub release and tag for the version in the VERSION file
 
@@ -360,16 +367,20 @@ prints `none`, and `docker exec nerd-natter ip addr` shows only a loopback inter
 
 The service keeps nerd-dictation loaded and paused so the model is ready the moment you press
 the key. A small key watcher tells it to start and stop over a local connection that only your
-own computer can use. nerd-dictation is patched on the fly, in a temporary copy so your files
-are never changed, so finished sentences type steadily instead of flickering, and so stopping
-cannot leave old text behind. If a future nerd-dictation differs from the version the patches
-were written for, the service log shows "WARNING patch skipped" and that patch is not applied.
+own computer can use. nerd-dictation gets two small fixes, kept as ordinary diff files in the
+`patches/` folder. They are applied each time the service starts, to a temporary copy, so your
+own nerd-dictation folder is never changed and you can still `git pull` in it. One makes
+stopping safe (it cannot leave old text behind), the other adds a `--finals-only` option so
+finished sentences type steadily instead of flickering. If your nerd-dictation differs from the
+version the patches were written for, the service log shows "WARNING patch skipped" and that
+patch is not applied. Run `make patch` to check whether they fit your copy; it changes nothing.
 
 | File | Purpose |
 | --- | --- |
 | `install.sh` | guided setup |
 | `nn-ctl` | starts and stops everything; used by the applet and make |
 | `nn_server.py` | the dictation service (runs in the container or the Python environment) |
+| `patches/` | the two diffs applied to a copy of nerd-dictation at start-up |
 | `nn_watch.py` | watches the push-to-talk key (always on your computer) |
 | `nn-config.py` | typing rules |
 | `Dockerfile` | builds the Docker image (nerd-dictation and the model are attached when it starts, not built in) |

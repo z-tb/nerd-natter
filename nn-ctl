@@ -17,6 +17,8 @@
 #   status       what is running        test   ping the server       check  verify the setup
 #   config       show every setting in effect           get KEY      print one setting
 #   set KEY VAL  save a setting to config.env           version      print the release number
+#   patch        check that the patches fit your nerd-dictation (changes nothing)
+#   set-mode auto|command|text   remember the typing mode and use it right now
 #   install-applet   add the panel applet, icons and menu entry     uninstall-applet  remove them
 # --build forces a docker image rebuild on start/container/restart.
 # NN_DRYRUN=1 prints the commands instead of running them.
@@ -88,6 +90,10 @@ check() {
     [ -f "$P/nn_watch.py" ]  || die "nn_watch.py not found in $P"
     [ -f "${CFG[NERD_DIR]}/nerd-dictation" ] || die "the nerd-dictation script was not found at ${CFG[NERD_DIR]}/nerd-dictation (set the nerd-dictation folder in the applet settings)"
     [ -f "${CFG[NN_CONFIG]}" ] || die "typing rules file not found: ${CFG[NN_CONFIG]}"
+    if [ "${CFG[NN_CONFIG]}" != "$HERE/nn-config.py" ] && ! cmp -s "${CFG[NN_CONFIG]}" "$HERE/nn-config.py"; then
+        echo "Note: the typing rules come from ${CFG[NN_CONFIG]}, which is not the nn-config.py in this project (an older copy?)." >&2
+        echo "      To use the one in this project: ./nn-ctl set NN_CONFIG ''" >&2
+    fi
     [ -n "${NN_DRYRUN:-}" ] && return 0
     if [ "$MODE" = docker ]; then
         command -v docker >/dev/null || die "docker is not installed (or switch to the python venv option)"
@@ -139,6 +145,7 @@ container_docker() {
         -v "$rules_dir:/home/appuser/.config/nerd-natter:ro"
         -v "$STATE_DIR:/run/nn" -e NN_STATE_DIR=/run/nn
         -v "$P/nn_server.py:/home/appuser/nn_server.py:ro"
+        -v "$P/patches:/home/appuser/patches:ro"
         -v "${CFG[NN_CONFIG]}:/home/appuser/nn-config.py:ro"
         -e "ND_BEGIN_ARGS=${CFG[NN_ARGS]}"
         -e "NN_LIVE=${CFG[NN_LIVE]}" -e "NN_DEFAULT_MODE=${CFG[NN_DEFAULT_MODE]}"
@@ -268,7 +275,7 @@ case "${1:-}" in
 # ])
 
 # --- Terminals that are not recognised ---
-# (find the class with: xdotool getactivewindow getwindowclassname, in lowercase)
+# (find the class with: ./nn-ctl detect, in lowercase)
 # One:
 # TERMINALS.add("my-terminal")
 # Several at once:
@@ -282,6 +289,21 @@ case "${1:-}" in
 RULES
                  fi
                  echo "$rf" ;;
+    patch)       # try the patches on your nerd-dictation (a copy: your folder is never changed)
+                 [ -f "${CFG[NERD_DIR]}/nerd-dictation" ] || die "nerd-dictation was not found at ${CFG[NERD_DIR]}/nerd-dictation"
+                 ND_SCRIPT="${CFG[NERD_DIR]}/nerd-dictation" NN_TMP="$STATE_DIR/patched" \
+                     exec python3 "$P/nn_server.py" --check-patches ;;
+    set-mode)    # set-mode auto|command|text: remember it AND use it now, in the running service
+                 case "${2:-}" in
+                     auto)    text="" ;;
+                     command) text="shell default" ;;
+                     text)    text="prose default" ;;
+                     *)       die "usage: nn-ctl set-mode auto|command|text" ;;
+                 esac
+                 set_cfg NN_DEFAULT_MODE "$2"
+                 mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
+                 printf '%s' "$text" > "$STATE_DIR/mode.tmp.$$" && mv -f "$STATE_DIR/mode.tmp.$$" "$STATE_DIR/mode"   # in one step: never half written
+                 true ;;
     install-applet)
                  chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py" 2>/dev/null   # only you can run the scripts
                  "$0" sync-version >/dev/null 2>&1
@@ -352,7 +374,7 @@ RULES
                  if ! command -v xdotool >/dev/null 2>&1; then
                      echo "On this computer: xdotool is NOT installed (try: sudo apt install xdotool)"
                  else
-                     cls="$(xdotool getactivewindow getwindowclassname 2>&1)"
+                     cls="$(python3 "$P/nn-config.py" --window 2>/dev/null)"
                      echo "On this computer: window class is \"$cls\""
                      echo "  typing mode for it: $(python3 "$P/nn-config.py" --mode "$(echo "$cls" | tr 'A-Z' 'a-z')" 2>/dev/null || echo unknown)"
                  fi
@@ -362,8 +384,15 @@ RULES
                          docker exec "$d" sh -c 'command -v xdotool >/dev/null' \
                              || echo "In the container: xdotool is NOT installed (rebuild the image: nn-ctl build)"
                          echo "In the container: DISPLAY=$(docker exec "$d" sh -c 'echo $DISPLAY')"
-                         echo "In the container: window class is \"$(docker exec "$d" xdotool getactivewindow getwindowclassname 2>&1)\""
-                         echo "(Both lines should show the same class. If the container line is an error, that is why terminals are not recognised.)"
+                         echo "In the container: window class is \"$(docker exec "$d" python3 /home/appuser/nn-config.py --window 2>/dev/null)\""
+                         src="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/home/appuser/nn-config.py"}}{{.Source}}{{end}}{{end}}' "$d" 2>/dev/null)"
+                         echo "In the container: typing rules come from ${src:-unknown}"
+                         if [ -n "$src" ] && ! cmp -s "$src" "$P/nn-config.py"; then
+                             echo "  THIS IS NOT THE nn-config.py IN THIS PROJECT FOLDER. The service is using older rules."
+                             echo "  Check: ./nn-ctl get NN_CONFIG   (empty is right; set it to nothing with: ./nn-ctl set NN_CONFIG '')"
+                         fi
+                         echo "Reported by the panel applet: \"$(cat "$STATE_DIR/window" 2>/dev/null)\" (the service uses this first)"
+                         echo "(The service uses the panel applet's answer. The container's own xdotool is only a backup, and an old one may say 'Unknown command'.)"
                      else
                          echo "The container is not running, so only this computer was checked. Start the service and run this again."
                      fi
