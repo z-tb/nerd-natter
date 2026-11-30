@@ -23,6 +23,7 @@ const RETRY_SECONDS = 1;   // local connection attempts are cheap; keeps the gap
 const COLOR_ACTIVE = '#e53935';
 const COLOR_HANDSFREE = '#f5a623';
 // typing mode shown on the icon (see _updateUi)
+const BUILTIN_SOUNDS = ['gentle', 'chime', 'bubble', 'radio', 'click'];   // folders in sounds/
 const MODE_TEXT = '#4a90d9';           // normal text
 const MODE_COMMAND = '#3fb950';        // terminal commands
 const MODE_VOICE_COMMAND = '#b57bee';  // command mode chosen by voice
@@ -46,6 +47,7 @@ class NnApplet extends Applet.IconApplet {
         this.orientation = orientation;
         this.reminderId = 0;      // timer for the hands-free reminder beep
         this.volumeId = 0;        // debounce timer for the volume preview
+        this.styleId = 0;         // same, for the sound style preview
         this.configId = 0;        // debounce timer for writing config.env
         this.keepAwakeProc = null;
         this.keepMicProc = null;
@@ -72,6 +74,7 @@ class NnApplet extends Applet.IconApplet {
         this.settings.bind('mode-indicator', 'modeIndicator', () => { this._updateUi(); this._refreshMode(); });
         this.settings.bind('project-dir', 'projectDir', this._queueConfigWrite.bind(this));
         this.settings.bind('sound-volume', 'soundVolume', this._onVolumeChanged.bind(this));
+        this.settings.bind('sound-style', 'soundStyle', this._onStyleChanged.bind(this));
         this.settings.bind('sound-on', 'soundOn');
         this.settings.bind('sound-off', 'soundOff');
         this.settings.bind('sound-remind', 'soundRemind');
@@ -124,7 +127,6 @@ class NnApplet extends Applet.IconApplet {
         this._addItem('View key watcher log', () => this._logs('watcher'));
         this._addItem('Help and website', () => Util.spawn(['python3', this.metadata.path + '/about.py']));
         this._addItem('Edit my own rules (kept when updating)', () => this._editRules());
-        this._addItem('Edit nn-config.py', () => this._editConfig());
         // Cinnamon adds About, Configure and Remove itself, from metadata.json
     }
 
@@ -549,12 +551,6 @@ class NnApplet extends Applet.IconApplet {
         }
     }
 
-    _editConfig() {
-        let dir = this._projectDir();
-        if (dir)
-            Util.spawn(['xdg-open', this._fsPath(this.nnConfig) || dir + '/nn-config.py']);
-    }
-
     // With "start when the applet loads" on: if the service is not answering a few seconds
     // after login, start it.
     _autostart() {
@@ -813,7 +809,9 @@ class NnApplet extends Applet.IconApplet {
             if (GLib.file_test(path, GLib.FileTest.EXISTS))
                 return path;
         }
-        return this.metadata.path + '/sounds/' + name + '.wav';
+        // the reminder tick is the same for every style; the start and stop sounds belong to a style
+        let style = BUILTIN_SOUNDS.indexOf(this.soundStyle) >= 0 ? this.soundStyle : 'gentle';
+        return this.metadata.path + '/sounds/' + (name === 'remind' ? '' : style + '/') + name + '.wav';
     }
 
     // The slider is a loudness target (% of full output), independent of the system volume:
@@ -897,6 +895,17 @@ class NnApplet extends Applet.IconApplet {
     }
 
     // Preview while the slider moves: play once it has rested for a moment (mouse up).
+    // Picking a style plays it, so you can hear what you chose.
+    _onStyleChanged() {
+        if (this.styleId)
+            Mainloop.source_remove(this.styleId);
+        this.styleId = Mainloop.timeout_add(250, () => {
+            this.styleId = 0;
+            this._testSounds();
+            return false;
+        });
+    }
+
     _onVolumeChanged() {
         if (this.volumeId)
             Mainloop.source_remove(this.volumeId);
@@ -975,7 +984,7 @@ class NnApplet extends Applet.IconApplet {
             global.display.disconnect(this.focusSignal);
             this.focusSignal = 0;
         }
-        for (let id of ['volumeId', 'configId', 'autostartId', 'syncId', 'modeId', 'pulseId']) {
+        for (let id of ['volumeId', 'styleId', 'configId', 'autostartId', 'syncId', 'modeId', 'pulseId']) {
             if (this[id]) {
                 Mainloop.source_remove(this[id]);
                 this[id] = 0;

@@ -21,6 +21,7 @@
                 "keep-awake",
                 "keep-mic-awake",
                 "sound-volume",
+                "sound-style",
                 "sound-on",
                 "sound-off",
                 "sound-remind",
@@ -42,7 +43,15 @@
             "title": "Setup",
             "sections": [
                 "paths",
-                "behavior"
+                "behavior",
+                "advanced"
+            ]
+        },
+        "advanced": {
+            "type": "section",
+            "title": "Advanced",
+            "keys": [
+                "nn-config"
             ]
         },
         "paths": {
@@ -51,8 +60,7 @@
             "keys": [
                 "project-dir",
                 "nerd-dir",
-                "model-dir",
-                "nn-config"
+                "model-dir"
             ]
         },
         "behavior": {
@@ -176,8 +184,8 @@
         "type": "filechooser",
         "default": "",
         "select-dir": false,
-        "description": "Typing rules file (nn-config.py)",
-        "tooltip": "This small file decides how your words are typed, for example turning the spoken word 'comma' into a comma, and using symbols like a slash when you are in a terminal. Leave this empty to use the one that came with Nerd Natter, or choose your own copy."
+        "description": "Replace the built-in typing rules (advanced, leave empty)",
+        "tooltip": "Normally you want this empty. This option chooses which file the built-in typing rules are read from, such as turning \"comma\" into a comma and using symbols like a slash in a terminal. If you point it at your own copy, Nerd Natter stops using the rules that come with it, so you will not get fixes and new features when you update.\n\nIf you want to change the typing rules, the best way is to make your changes in ~/.config/nerd-natter/user-rules.py. Right-click the tray icon and choose \"Edit my own rules\" to open it (it is created for you the first time). Your changes are kept when you update and apply the next time you speak."
     },
     "nn-args": {
         "type": "entry",
@@ -286,5 +294,19 @@
     "hands-free-saved": {
         "type": "generic",
         "default": false
+    },
+    "sound-style": {
+        "type": "combobox",
+        "default": "gentle",
+        "description": "Sound style",
+        "dependency": "sound-enabled",
+        "options": {
+            "Gentle (two soft notes)": "gentle",
+            "Chime (two bell notes)": "chime",
+            "Bubble (a soft pop)": "bubble",
+            "Radio (squelch and beep)": "radio",
+            "Click (a small switch)": "click"
+        },
+        "tooltip": "The built-in start and stop sounds. Each one rises or changes when the microphone turns on and does the opposite when it turns off. A sample plays when you pick one. A sound file you choose below is used instead of the built-in one."
     }
 }

@@ -128,13 +128,26 @@ mode by voice. Hover over the icon for a description. In Configure (Sounds and l
 change it to a glow, or turn it off. If you see no line, the service may not be running, or
 the setting may be off.
 
-**Sounds:** a rising pair of soft notes means the microphone is about to turn on, a falling
-pair means it stopped. Wait for the first sound before you speak, because the microphone
-opens a moment after it. You can change that wait, the volume (it does not follow your main
-volume), and the sounds themselves in Configure.
+**Sounds:** a short sound means the microphone is about to turn on, and a matching one means it
+stopped. Wait for the first sound before you speak, because the microphone opens a moment
+after it. In Configure you can pick one of five built-in styles (a sample plays when you pick
+one), change the wait, the volume (it does not follow your main volume), or use your own sound
+files instead.
+
+| Style | Sounds like |
+| --- | --- |
+| Gentle | two soft notes, rising to start and falling to stop (the original) |
+| Chime | two bell notes a fifth apart, like a voice assistant |
+| Bubble | one soft pop that glides up to start and down to stop |
+| Radio | a squelch and a short beep, like a push-to-talk radio |
+| Click | a small switch: a press to start and a softer, lower release to stop |
+
+All of them are original sounds made from plain sine waves and a little noise, so there is
+nothing to license. `python3 tools/make-sounds.py` makes them again (Gentle is the original
+recording).
 
 **Right-click the icon** for a hands-free switch, a reminder tick, Start, Stop and Restart
-service, Rebuild image and restart, the service and key watcher logs, Help and website, Edit my own rules, Edit nn-config.py, and
+service, Rebuild image and restart, the service and key watcher logs, Help and website, Edit my own rules, and
 Cinnamon's own About, Configure and Remove.
 
 
@@ -381,6 +394,7 @@ patch is not applied. Run `make patch` to check whether they fit your copy; it c
 | `nn-ctl` | starts and stops everything; used by the applet and make |
 | `nn_server.py` | the dictation service (runs in the container or the Python environment) |
 | `patches/` | the two diffs applied to a copy of nerd-dictation at start-up |
+| `tools/make-sounds.py` | makes the built-in sound styles |
 | `nn_watch.py` | watches the push-to-talk key (always on your computer) |
 | `nn-config.py` | typing rules |
 | `Dockerfile` | builds the Docker image (nerd-dictation and the model are attached when it starts, not built in) |

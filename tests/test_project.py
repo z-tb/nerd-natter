@@ -227,3 +227,38 @@ class SetMode(unittest.TestCase):
     def test_set_mode_rejects_nonsense(self):
         with helpers.tempdir() as home:
             self.assertNotEqual(ctl("set-mode", "banana", home=home).returncode, 0)
+
+
+class BuiltInSounds(unittest.TestCase):
+    """The sound styles offered in Configure: every one must exist and be short enough."""
+
+    SOUNDS = helpers.path("applet/nerd-natter@z-tb/sounds")
+
+    def styles_in_the_applet(self):
+        import re
+        with open(helpers.path("applet/nerd-natter@z-tb/applet.js")) as f:
+            return re.search(r"BUILTIN_SOUNDS = \[(.*?)\]", f.read()).group(1).replace("'", "").replace(" ", "").split(",")
+
+    def test_five_styles_and_the_settings_list_matches(self):
+        import json
+        styles = self.styles_in_the_applet()
+        self.assertEqual(len(styles), 5)
+        with open(helpers.path("applet/nerd-natter@z-tb/settings-schema.json")) as f:
+            offered = list(json.load(f)["sound-style"]["options"].values())
+        self.assertEqual(sorted(offered), sorted(styles))
+        self.assertIn(json.load(open(helpers.path("applet/nerd-natter@z-tb/settings-schema.json")))["sound-style"]["default"], styles)
+
+    def test_every_sound_is_a_short_mono_wav(self):
+        import wave
+        for style in self.styles_in_the_applet():
+            for name in ("on", "off"):
+                path = os.path.join(self.SOUNDS, style, name + ".wav")
+                with wave.open(path) as w:
+                    seconds = w.getnframes() / w.getframerate()
+                    self.assertEqual((w.getnchannels(), w.getsampwidth()), (1, 2), path)
+                    # the microphone stays closed for 0.35 s after the start sound begins
+                    self.assertLess(seconds, 0.32, path)
+                    self.assertGreater(seconds, 0.03, path)
+
+    def test_the_reminder_tick_is_shared(self):
+        self.assertTrue(os.path.isfile(os.path.join(self.SOUNDS, "remind.wav")))
