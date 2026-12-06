@@ -156,6 +156,64 @@ class TabInText(unittest.TestCase):
         self.assertEqual(m.prose("open a new tab"), "open a new tab")
 
 
+class SpokenCapitals(unittest.TestCase):
+    """Say "caps on" and "caps off" to type some words, or a whole sentence, in capitals."""
+
+    def setUp(self):
+        self.tmp = helpers.tempdir()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"NN_STATE_DIR": self.tmp.name, "NN_DEFAULT_MODE": "text"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.m = fresh()
+
+    def say(self, text):
+        return self.m.nerd_dictation_process(text)
+
+    def test_part_of_a_sentence(self):
+        self.assertEqual(self.say("send caps on urgent caps off now"), "send URGENT now")
+
+    def test_next_to_punctuation(self):
+        self.assertEqual(self.say("send caps on urgent caps off comma now"), "send URGENT, now")
+
+    def test_carries_on_between_phrases_until_caps_off(self):
+        self.assertEqual(self.say("caps on"), "")
+        self.assertEqual(self.say("hello world"), "HELLO WORLD")
+        self.assertEqual(self.say("and more"), "AND MORE")
+        self.assertEqual(self.say("caps off"), "")
+        self.assertEqual(self.say("hello world"), "hello world")
+
+    def test_a_phrase_can_start_in_capitals_and_stop_midway(self):
+        self.say("caps on")
+        self.assertEqual(self.say("hello caps off world"), "HELLO world")
+        self.assertEqual(self.say("again"), "again")
+
+    def test_the_service_removing_the_file_ends_capitals(self):
+        self.say("caps on")
+        os.remove(os.path.join(self.tmp.name, "caps"))      # what the service does when dictation stops
+        self.assertEqual(self.say("hello"), "hello")
+
+    def test_literal_types_the_words(self):
+        self.assertEqual(self.say("literal caps on please"), "caps on please")
+
+    def test_normal_text_is_untouched(self):
+        self.assertEqual(self.say("hello comma world"), "hello, world")
+
+    def test_command_mode(self):
+        with mock.patch.dict(os.environ, {"NN_DEFAULT_MODE": "command"}):
+            m = fresh()
+            self.assertEqual(m.nerd_dictation_process("echo caps on hello caps off double ampersand ls"),
+                             "echo HELLO && ls")
+
+    def test_change_the_words_in_your_rules(self):
+        rules = os.path.join(self.tmp.name, "user-rules.py")
+        with open(rules, "w") as f:
+            f.write('CAPS["on"] = "shout"\nCAPS["off"] = "calm"\n')
+        with mock.patch.dict(os.environ, {"NN_USER_RULES": rules}):
+            m = fresh()
+            self.assertEqual(m.nerd_dictation_process("say shout hello calm now"), "say HELLO now")
+
+
 class WindowFromPanelApplet(unittest.TestCase):
     """When xdotool cannot see the focused window (inside the container), use what the applet wrote."""
 

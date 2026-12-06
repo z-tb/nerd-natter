@@ -192,3 +192,35 @@ class PatchesToNerdDictation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CapitalsEndWithDictation(unittest.TestCase):
+    """Capitals are switched on by voice (a file written by the typing rules); stopping removes it."""
+
+    def setUp(self):
+        self.server = helpers.load("nn_server.py")
+        self.tmp = helpers.tempdir()
+        self.addCleanup(self.tmp.cleanup)
+        self.file = os.path.join(self.tmp.name, "caps")
+        self.server.CAPS_FILE = self.file
+        self.ctl = self.server.Controller()
+
+    def test_stopping_removes_the_file(self):
+        with open(self.file, "w") as f:
+            f.write("1")
+        self.ctl.active = True
+        self.ctl.suspend_nd = lambda: None
+        self.ctl.off()
+        self.assertFalse(os.path.exists(self.file))
+
+    def test_a_failed_stop_removes_it_too(self):
+        with open(self.file, "w") as f:
+            f.write("1")
+        self.ctl.active = True
+        self.ctl.suspend_nd = mock.Mock(side_effect=RuntimeError("stuck"))
+        self.ctl.off()
+        self.assertFalse(os.path.exists(self.file))
+
+    def test_clearing_twice_is_fine(self):
+        self.ctl.clear_caps()
+        self.ctl.clear_caps()

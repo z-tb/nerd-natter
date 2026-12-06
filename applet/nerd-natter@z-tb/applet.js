@@ -318,13 +318,17 @@ class NnApplet extends Applet.IconApplet {
             MODEL_DIR: this._fsPath(this.modelDir),
             NERD_DIR: this._fsPath(this.nerdDir),
             RUN_MODE: this.runMode,
-            NN_CONFIG: this._fsPath(this.nnConfig),
             NN_ARGS: (this.nnArgs || '').trim(),
             NN_KEYCODES: (this.keycodes || '').replace(/\s+/g, ''),
         };
         for (let k in optional)
             if (optional[k])
                 managed[k] = optional[k];
+        // The typing rules file is normally empty, meaning "the one in the project folder". Never
+        // save that default path: it would go stale when the project folder moves. An empty field
+        // removes the line (null), so an old value cannot linger in config.env.
+        let rules = this._fsPath(this.nnConfig);
+        managed.NN_CONFIG = (rules && rules !== dir + '/nn-config.py') ? rules : null;
 
         let path = this._configPath();
         let lines = [];
@@ -338,7 +342,7 @@ class NnApplet extends Applet.IconApplet {
         for (let line of lines) {
             let m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)=/);
             if (m && m[1] in managed) {
-                if (!seen[m[1]])
+                if (!seen[m[1]] && managed[m[1]] !== null)
                     out.push(m[1] + '=' + managed[m[1]]);
                 seen[m[1]] = true;
             } else if (line !== '' || out.length) {
@@ -350,7 +354,7 @@ class NnApplet extends Applet.IconApplet {
         if (!out.length)
             out.push('# Nerd Natter settings, written by the applet Configure dialog. Plain KEY=VALUE, no quotes.');
         for (let k in managed)
-            if (!seen[k])
+            if (!seen[k] && managed[k] !== null)
                 out.push(k + '=' + managed[k]);
         try {
             GLib.mkdir_with_parents(GLib.path_get_dirname(path), 0o755);
@@ -487,7 +491,8 @@ class NnApplet extends Applet.IconApplet {
         put('projectDir', cfg.PROJECT_DIR);
         put('nerdDir', cfg.NERD_DIR);
         put('modelDir', cfg.MODEL_DIR);
-        put('nnConfig', cfg.NN_CONFIG);
+        // nn-ctl reports the default path when the setting is empty: show that as empty
+        put('nnConfig', cfg.NN_CONFIG === cfg.PROJECT_DIR + '/nn-config.py' ? '' : cfg.NN_CONFIG);
         put('runMode', cfg.RUN_MODE);
         put('nnArgs', cfg.NN_ARGS);
         put('keycodes', cfg.NN_KEYCODES);

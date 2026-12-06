@@ -227,6 +227,14 @@ This file decides how your words are typed.
 "semicolon" for the symbol, or "tab key" for a real Tab. Say "literal comma" to type the word
 itself.
 
+**Capital letters:** say "caps on" to start typing in CAPITALS and "caps off" to stop. It works
+for a whole sentence or just a few words: "send caps on urgent caps off now" types `send URGENT
+now`. It also works in command mode. You can say "caps on" on its own and keep talking, and it
+carries on from one phrase to the next until you say "caps off". It always ends when you let go
+of the talk key (or stop hands-free), so it can never stay on by accident. Say "literal caps on"
+to type the words themselves. To use other words, add lines like `CAPS["on"] = "shout"` and
+`CAPS["off"] = "calm"` to your own rules file (right-click the icon, "Edit my own rules").
+
 **In a terminal,** it switches to command mode:
 
 - Say "tab" to press the Tab key, handy for shell completion: "ls tab".

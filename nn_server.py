@@ -77,6 +77,9 @@ SOCKET = os.environ.get("NN_SOCKET") or os.path.join(
     "control.sock")
 PATCH_DIR = os.environ.get("NN_TMP", "/tmp/nn")   # where the patched copy of nerd-dictation goes
 PING = float(os.environ.get("NN_PING", "10"))
+# The typing rules keep "capitals are on" in this file (they run in another process). It is
+# removed whenever dictation stops, so capitals never carry over to the next time you talk.
+CAPS_FILE = os.path.join(os.path.dirname(SOCKET), "caps")
 LIVE = os.environ.get("NN_LIVE") == "1"
 PATCH = os.environ.get("NN_PATCH", "1") != "0"
 
@@ -412,13 +415,23 @@ class Controller:
                     self.nd("end")
             except Exception as e:
                 log(f"off failed: {e}")
+                self.clear_caps()
                 self.broadcast()
                 return f"ERR {e}"
+            self.clear_caps()
             log(f"off, stopped after {time.monotonic() - t0:.2f}s")
         self.broadcast()
         return "OK off"
 
     # --- modes and key events ----------------------------------------------------
+    def clear_caps(self):
+        try:
+            os.remove(CAPS_FILE)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log(f"could not remove the capitals file: {e}")
+
     def set_handsfree(self, value):
         if value is None:
             value = not self.handsfree
@@ -514,6 +527,7 @@ def main():
         print("all patches apply, patched copy: " + ND if ok else "some patches did not apply (see above)")
         sys.exit(0 if ok else 1)
     prepare_nd()
+    ctl.clear_caps()   # a leftover from a crash must not make the next dictation capitals
     # A file socket instead of a network port: nothing can reach it from outside this
     # computer, only your own user can open it, and the container needs no network at all.
     os.makedirs(os.path.dirname(SOCKET), mode=0o700, exist_ok=True)

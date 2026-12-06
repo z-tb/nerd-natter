@@ -344,6 +344,9 @@ def mark_leading(text):
     at_cmd = True      # the next word is a command
     prev_cmd = False   # the previous word was a command
     for tok in text.split():
+        if tok in (CAPS_ON, CAPS_OFF):     # a capitals marker is not a word of the command
+            out.append(tok)
+            continue
         if tok in ("slash", "dot") and (not out or at_cmd or prev_cmd or out[-1].startswith("-")):
             tok = "leading " + tok
         out.append(tok)
@@ -394,6 +397,79 @@ def shell(text):
 # phrase is just one of these words it is thrown away. Empty the set to switch off.
 DROP_ALONE = {"the"}
 
+# Say the first phrase to start typing in CAPITALS and the second to stop, for a whole sentence
+# or just a few words: "send caps on urgent caps off now" types "send URGENT now". It carries
+# on from one phrase to the next until you say the second phrase or let go of the talk key. Say
+# "literal caps on" to type the words themselves. Change the words in your own rules file, for
+# example:  CAPS["on"] = "shout"
+CAPS = {"on": "caps on", "off": "caps off"}
+CAPS_ON, CAPS_OFF = "\x02", "\x03"     # stand-ins for the two phrases while the rules run
+
+
+def _caps_file():
+    import os
+    return os.path.join(os.path.dirname(_state_file()), "caps")
+
+
+def _caps_on():
+    """True while capitals are switched on. The state is a small file, which the service
+    removes when dictation stops, so capitals can never stay on by accident."""
+    try:
+        with open(_caps_file()) as f:
+            return f.read().strip() == "1"
+    except OSError:
+        return False
+
+
+def _set_caps(on):
+    import os
+    try:
+        if on:
+            _write_file(_caps_file(), "1")
+        else:
+            os.remove(_caps_file())
+    except OSError:
+        pass        # failing to write is harmless: capitals just end with this phrase
+
+
+def _type_with_caps(text, typed_by):
+    """Run the typing rules over text that may contain the capitals phrases."""
+    on = _caps_on()
+    words = [CAPS["on"], CAPS["off"]]
+    pattern = r"\s*\b(%s)\b\s*" % "|".join(re.escape(w) for w in words)
+    protected = text
+    for i, w in enumerate(words):           # "literal caps on" is typed as words
+        protected = protected.replace("literal " + w, "\x04%d\x04" % i)
+    marked = re.sub(pattern, lambda m: " %s " % (CAPS_ON if m.group(1).lower() == CAPS["on"].lower() else CAPS_OFF),
+                    protected, flags=re.IGNORECASE)
+    if marked == text and not on:
+        return typed_by(text)
+    typed = typed_by(marked)
+    for i, w in enumerate(words):
+        typed = typed.replace("\x04%d\x04" % i, w)
+    start = on
+    out = []
+    for ch in typed:
+        if ch == CAPS_ON:
+            on = True
+        elif ch == CAPS_OFF:
+            on = False
+        elif on:
+            ch = ch.upper()
+        out.append(ch)
+    typed = "".join(out)
+    typed = re.sub(r"\s*%s\s*" % CAPS_ON, " ", typed)
+    typed = re.sub(r"\s*%s\s*(?=[,.;:!?)\]}]|$)" % CAPS_OFF, "", typed)
+    typed = re.sub(r"\s*%s\s*" % CAPS_OFF, " ", typed)
+    if not text[:1].isspace():
+        typed = typed.lstrip(" ")
+    if not text[-1:].isspace():
+        typed = typed.rstrip(" ")
+    if on != start:
+        _set_caps(on)
+        log("capitals %s" % ("on" if on else "off"))
+    return typed
+
 
 def nerd_dictation_process(text):
     global _forced
@@ -408,7 +484,7 @@ def nerd_dictation_process(text):
         return ""
     if phrase in DROP_ALONE:
         return ""
-    return shell(text) if current_mode() == "shell" else prose(text)
+    return _type_with_caps(text, shell if current_mode() == "shell" else prose)
 
 
 _rules_seen = {"checked": False, "stamp": None, "builtin": None}

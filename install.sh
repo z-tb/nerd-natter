@@ -272,6 +272,19 @@ step "Saving your settings"
 "$CTL" set PROJECT_DIR "$HERE"
 "$CTL" set NERD_DIR "$NERD_DIR"
 [ -n "$MODEL_DIR" ] && "$CTL" set MODEL_DIR "$MODEL_DIR"
+# The settings file outlives the project folder, so after a fresh download it can still point at
+# the typing rules of an old copy. Normally this setting is empty (use the rules in this folder).
+conf_file="${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter/config.env"
+old_rules="$(sed -n 's/^NN_CONFIG=//p' "$conf_file" 2>/dev/null | tail -n 1)"
+if [ -n "$old_rules" ] && [ "$old_rules" != "$HERE/nn-config.py" ]; then
+    say "Your settings point the typing rules at: $old_rules"
+    if ask_yes "Use the typing rules that come with this folder instead?" y; then
+        "$CTL" set NN_CONFIG "" && say "Now using $HERE/nn-config.py"
+        say "(To go back: $CTL set NN_CONFIG '$old_rules')"
+    else
+        say "Keeping $old_rules"
+    fi
+fi
 chmod +x "$CTL" "$HERE/nn_watch.py" 2>/dev/null
 say "Saved to ${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter/config.env"
 
