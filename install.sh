@@ -285,7 +285,7 @@ if [ -n "$old_rules" ] && [ "$old_rules" != "$HERE/nn-config.py" ]; then
         say "Keeping $old_rules"
     fi
 fi
-chmod +x "$CTL" "$HERE/nn_watch.py" 2>/dev/null
+chmod +x "$CTL" "$HERE/nn_watch.py" "$HERE/rules_sync.py" 2>/dev/null
 say "Saved to ${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter/config.env"
 
 # ---------------------------------------------------------------- 7. the environment
@@ -307,7 +307,7 @@ if [ "$APPLET" = 1 ]; then
     "$CTL" install-applet
     say "Applet installed. It is not added to your panel yet, you do that yourself (see below)."
 else
-    chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py"   # only you can run the scripts
+    chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py" "$HERE/rules_sync.py"   # only you can run the scripts
 fi
 
 # Some programs (VS Code, for one) react when the push-to-talk key is released, for example by

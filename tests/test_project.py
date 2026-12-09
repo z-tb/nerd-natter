@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,7 +39,8 @@ class FilesAreValid(unittest.TestCase):
             self.assertEqual(r.returncode, 0, name + ": " + r.stderr)
 
     def test_python_files_compile(self):
-        for name in ("nn_server.py", "nn_watch.py", "nn-config.py"):
+        for name in ("nn_server.py", "nn_watch.py", "nn-config.py", "rules_sync.py",
+                     "applet/nerd-natter@z-tb/rules-editor.py"):
             compile(read(helpers.path(name)), name, "exec")
 
     def test_applet_json_is_valid(self):
@@ -63,7 +65,8 @@ class FilesAreValid(unittest.TestCase):
             self.assertIn(key, schema, "applet uses a setting the schema does not define: " + key)
 
     def test_no_machine_specific_paths(self):
-        for name in ("nn-ctl", "install.sh", "Makefile", "README.md", "nn_server.py", "nn_watch.py", "nn-config.py"):
+        for name in ("nn-ctl", "install.sh", "Makefile", "README.md", "nn_server.py", "nn_watch.py", "nn-config.py",
+                     "rules_sync.py", "applet/nerd-natter@z-tb/rules-editor.py"):
             text = read(helpers.path(name))
             for bad in ("/mnt/nerd", "usertm", "/home/claude"):
                 self.assertNotIn(bad, text, name)
@@ -262,3 +265,86 @@ class BuiltInSounds(unittest.TestCase):
 
     def test_the_reminder_tick_is_shared(self):
         self.assertTrue(os.path.isfile(os.path.join(self.SOUNDS, "remind.wav")))
+
+
+class SharedRulesSettings(unittest.TestCase):
+    """The Configure items and the menu for sharing rules through git."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.schema = json.loads(read(APPLET, "settings-schema.json"))
+        cls.js = read(APPLET, "applet.js")
+
+    def test_the_settings_exist_with_sensible_defaults(self):
+        self.assertEqual(self.schema["rules-git"]["type"], "switch")
+        self.assertFalse(self.schema["rules-git"]["default"])
+        self.assertEqual(self.schema["rules-git"]["description"], "Enable shared rules (git)")
+        self.assertEqual(self.schema["rules-file"]["default"], "user-rules.py")
+        for key in ("rules-repo", "rules-branch", "rules-file", "rules-key"):
+            self.assertEqual(self.schema[key]["dependency"], "rules-git", key)   # grayed out until enabled
+
+    def test_every_dependency_is_a_switch_that_exists(self):
+        for key, item in self.schema.items():
+            dep = item.get("dependency") if isinstance(item, dict) else None
+            if dep:
+                self.assertEqual(self.schema[dep.lstrip("!")]["type"], "switch", key)
+
+    def test_every_key_in_the_layout_is_defined(self):
+        for name, part in self.schema["layout"].items():
+            if isinstance(part, dict):
+                for key in part.get("keys", []):
+                    self.assertIn(key, self.schema, "%s lists a setting that is not defined: %s" % (name, key))
+
+    def test_the_menu_has_one_edit_item_and_no_help_item(self):
+        self.assertIn("'Edit rules...'", self.js)
+        for gone in ("Help and website", "Edit nn-config.py", "Edit my own rules"):
+            self.assertNotIn(gone, self.js)
+        self.assertFalse(os.path.exists(os.path.join(APPLET, "about.py")))
+        self.assertTrue(os.path.exists(os.path.join(APPLET, "rules-editor.py")))
+
+    def test_a_rules_window_that_cannot_start_says_why(self):
+        self.assertIn("The rules window could not start", self.js)
+        self.assertIn("STDERR_PIPE", self.js[self.js.index("_editRules() {"):])
+
+    def test_the_applet_binds_and_saves_the_settings(self):
+        for key, prop, env in (("rules-git", "rulesGit", "NN_RULES_GIT"), ("rules-repo", "rulesRepo", "NN_RULES_REPO"),
+                               ("rules-branch", "rulesBranch", "NN_RULES_BRANCH"),
+                               ("rules-file", "rulesFile", "NN_RULES_FILE"), ("rules-key", "rulesKey", "NN_RULES_KEY")):
+            self.assertIn("['%s', '%s']" % (key, prop), self.js)
+            self.assertIn(env, self.js)
+
+    def test_nn_ctl_knows_the_settings(self):
+        with tempfile.TemporaryDirectory() as home:
+            self.assertEqual(ctl("get", "NN_RULES_GIT", home=home).stdout.strip(), "0")
+            self.assertEqual(ctl("get", "NN_RULES_FILE", home=home).stdout.strip(), "user-rules.py")
+            self.assertEqual(ctl("get", "NN_RULES_BRANCH", home=home).stdout.strip(), "")
+
+    def test_rules_can_be_created_at_a_named_place(self):
+        with tempfile.TemporaryDirectory() as home:
+            target = os.path.join(home, "somewhere", "voice.py")
+            r = ctl("rules", target, home=home)
+            self.assertEqual(r.stdout.strip(), target)
+            self.assertIn("Your own typing rules", read(target))
+            before = read(target)
+            ctl("rules", target, home=home)
+            self.assertEqual(read(target), before)               # never overwritten
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
+    def test_rules_sync_runs_through_nn_ctl_with_the_saved_settings(self):
+        with tempfile.TemporaryDirectory() as root:
+            home = os.path.join(root, "home")
+            remote = os.path.join(root, "remote.git")
+            os.makedirs(os.path.join(home, ".config", "nerd-natter"))
+            subprocess.run(["git", "init", "-q", "--bare", remote], check=True)
+            with open(os.path.join(home, ".config", "nerd-natter", "config.env"), "w") as f:
+                f.write("NN_RULES_GIT=1\nNN_RULES_REPO=file://%s\nNN_RULES_BRANCH=work\n" % remote)
+            env = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "USER": "tester"}
+            r = ctl("rules-sync", "push", "--json", home=home, env=env)
+            result = json.loads(r.stdout.strip().splitlines()[-1])
+            self.assertEqual(result["level"], "ok", r.stdout + r.stderr)
+            self.assertIn("branch work", result["message"])
+            self.assertTrue(os.path.isfile(os.path.join(home, ".config", "nerd-natter", "shared", "user-rules.py")))
+            heads = subprocess.run(["git", "branch"], cwd=remote, capture_output=True, text=True).stdout
+            self.assertIn("work", heads)
+            r = ctl("rules-sync", "status", "--json", home=home, env=env)
+            self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["level"], "ok")

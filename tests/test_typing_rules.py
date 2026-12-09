@@ -156,6 +156,92 @@ class TabInText(unittest.TestCase):
         self.assertEqual(m.prose("open a new tab"), "open a new tab")
 
 
+class SharedAndLocalRules(unittest.TestCase):
+    """The shared rules (from git) load first and your own local rules have the last word."""
+
+    def setUp(self):
+        self.tmp = helpers.tempdir()
+        self.addCleanup(self.tmp.cleanup)
+        self.local = os.path.join(self.tmp.name, "user-rules.py")
+        os.makedirs(os.path.join(self.tmp.name, "shared"))
+        self.shared = os.path.join(self.tmp.name, "shared", "user-rules.py")
+
+    def load(self, git="1", **more):
+        env = {"NN_USER_RULES": self.local, "NN_RULES_GIT": git, "NN_STATE_DIR": self.tmp.name,
+               "NN_DEFAULT_MODE": "command"}
+        env.update(more)
+        patcher = mock.patch.dict(os.environ, env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return fresh()
+
+    def put(self, path, text):
+        with open(path, "w") as f:
+            f.write(text)
+        st = os.stat(path)
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000 * self.bump()))
+
+    _n = 0
+
+    def bump(self):
+        SharedAndLocalRules._n += 1
+        return SharedAndLocalRules._n
+
+    def test_shared_rules_apply(self):
+        self.put(self.shared, 'FIXES["zorp"] = "zap"\n')
+        m = self.load()
+        self.assertEqual(m.nerd_dictation_process("zorp ls"), "zap ls")
+
+    def test_local_rules_win(self):
+        self.put(self.shared, 'FIXES["zorp"] = "from shared"\n')
+        self.put(self.local, 'FIXES["zorp"] = "from local"\n')
+        m = self.load()
+        self.assertEqual(m.nerd_dictation_process("zorp"), "from local")
+
+    def test_both_add_their_own_rules(self):
+        self.put(self.shared, 'FIXES["one"] = "1st"\n')
+        self.put(self.local, 'FIXES["two"] = "2nd"\n')
+        m = self.load()
+        self.assertEqual(m.nerd_dictation_process("one two"), "1st 2nd")
+
+    def test_shared_rules_are_ignored_unless_enabled(self):
+        self.put(self.shared, 'FIXES["zorp"] = "zap"\n')
+        m = self.load(git="0")
+        self.assertEqual(m.nerd_dictation_process("zorp ls"), "zorp ls")
+
+    def test_changes_to_either_file_apply_without_a_restart(self):
+        self.put(self.shared, 'FIXES["one"] = "1st"\n')
+        self.put(self.local, 'FIXES["two"] = "2nd"\n')
+        m = self.load()
+        self.assertEqual(m.nerd_dictation_process("one two"), "1st 2nd")
+        self.put(self.shared, 'FIXES["one"] = "first"\n')
+        self.assertEqual(m.nerd_dictation_process("one two"), "first 2nd")
+        self.put(self.local, 'FIXES["two"] = "second"\n')
+        self.assertEqual(m.nerd_dictation_process("one two"), "first second")
+        os.remove(self.shared)
+        self.assertEqual(m.nerd_dictation_process("one two"), "one second")
+
+    def test_a_mistake_in_one_file_leaves_the_other_working(self):
+        self.put(self.shared, 'FIXES["one"] = "1st"\n')
+        self.put(self.local, 'FIXES[\n')
+        m = self.load()
+        self.assertEqual(m.nerd_dictation_process("one two"), "1st two")
+        self.put(self.local, 'FIXES["two"] = "2nd"\n')
+        self.put(self.shared, 'oops(\n')
+        self.assertEqual(m.nerd_dictation_process("one two"), "one 2nd")
+
+    def test_the_shared_file_cannot_be_outside_the_shared_folder(self):
+        m = self.load(NN_RULES_FILE="../user-rules.py")
+        self.assertIsNone(m._shared_rules_path())
+        m = self.load(NN_RULES_FILE="/etc/passwd")
+        self.assertIsNone(m._shared_rules_path())
+
+    def test_another_file_name_in_the_repository(self):
+        self.put(os.path.join(self.tmp.name, "shared", "voice.py"), 'FIXES["one"] = "1st"\n')
+        m = self.load(NN_RULES_FILE="voice.py")
+        self.assertEqual(m.nerd_dictation_process("one"), "1st")
+
+
 class SpokenCapitals(unittest.TestCase):
     """Say "caps on" and "caps off" to type some words, or a whole sentence, in capitals."""
 

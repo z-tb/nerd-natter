@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Syntax colours for the Edit rules window on dark themes. Comments are a readable green. -->
+<style-scheme id="nerd-natter-dark" name="Nerd Natter dark" version="1.0">
+  <author>Nerd Natter</author>
+  <description>Light text on a dark background, with comments that are easy to read</description>
+
+  <style name="text"                foreground="#d4d4d4" background="#1e1e1e"/>
+  <style name="selection"           foreground="#ffffff" background="#264f78"/>
+  <style name="cursor"              foreground="#ffffff"/>
+  <style name="current-line"        background="#2a2d2e"/>
+  <style name="line-numbers"        foreground="#9da5b0" background="#252526"/>
+  <style name="draw-spaces"         foreground="#5a5a5a"/>
+  <style name="bracket-match"       foreground="#ffffff" background="#3d4a5c" bold="true"/>
+  <style name="bracket-mismatch"    foreground="#ffffff" background="#b02a2a" bold="true"/>
+  <style name="right-margin"        foreground="#5a5a5a"/>
+  <style name="search-match"        background="#5a4a00"/>
+
+  <style name="def:comment"         foreground="#7fbf6a" italic="true"/>
+  <style name="def:shebang"         foreground="#7fbf6a" bold="true"/>
+  <style name="def:doc-comment-element" foreground="#7fbf6a" italic="true"/>
+  <style name="def:string"          foreground="#e0a080"/>
+  <style name="def:special-char"    foreground="#d7ba7d"/>
+  <style name="def:special-constant" foreground="#6cb6ff"/>
+  <style name="def:constant"        foreground="#6cb6ff"/>
+  <style name="def:number"          foreground="#b5cea8"/>
+  <style name="def:decimal"         foreground="#b5cea8"/>
+  <style name="def:base-n-integer"  foreground="#b5cea8"/>
+  <style name="def:floating-point"  foreground="#b5cea8"/>
+  <style name="def:keyword"         foreground="#c586c0" bold="true"/>
+  <style name="def:statement"       foreground="#c586c0" bold="true"/>
+  <style name="def:type"            foreground="#4ec9b0"/>
+  <style name="def:builtin"         foreground="#dcdcaa"/>
+  <style name="def:function"        foreground="#dcdcaa"/>
+  <style name="def:identifier"      foreground="#9cdcfe"/>
+  <style name="def:operator"        foreground="#d4d4d4"/>
+  <style name="def:preprocessor"    foreground="#c586c0"/>
+  <style name="def:note"            foreground="#1e1e1e" background="#d7ba7d" bold="true"/>
+  <style name="def:error"           foreground="#ffffff" background="#b02a2a"/>
+  <style name="def:warning"         foreground="#1e1e1e" background="#d7ba7d"/>
+</style-scheme>

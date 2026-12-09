@@ -503,9 +503,9 @@ def _remember_builtin():
             if isinstance(v, (list, dict, set)) and not n.startswith("_")}
 
 
-def _restore_builtin():
+def _restore(snapshot):
     g = globals()
-    for name, original in _rules_seen["builtin"].items():
+    for name, original in snapshot.items():
         import copy
         current, fresh = g[name], copy.deepcopy(original)
         if isinstance(current, list):
@@ -515,42 +515,69 @@ def _restore_builtin():
             current.update(fresh)
 
 
-def load_user_rules():
-    """Run your own rules file, and run it again whenever you save a change to it.
+def _restore_builtin():
+    _restore(_rules_seen["builtin"])
 
-    Default place: ~/.config/nerd-natter/user-rules.py (create it with: nn-ctl rules).
-    It runs inside this file, so it can change the lists above directly, for example
-        FIXES["pseudo"] = "sudo"          TERMINALS.add("my-terminal")
-        SHELL.append(("hash tag", "#", "next"))
-    Edits apply the next time you dictate, no restart needed. A mistake in the file
-    leaves the built-in rules working.
-    """
+
+def _shared_rules_path():
+    """The rules file shared through git, or None when sharing is off. The shared copy is
+    kept in the "shared" folder next to your own rules file (see nn-ctl rules-sync)."""
     import os
-    path = _rules_path()
+    if os.environ.get("NN_RULES_GIT") != "1":
+        return None
+    folder = os.path.join(os.path.dirname(_rules_path()), "shared")
+    path = os.path.normpath(os.path.join(folder, os.environ.get("NN_RULES_FILE") or "user-rules.py"))
+    return path if path.startswith(folder + os.sep) else None    # never outside the shared folder
+
+
+def _stamp(path):
+    import os
     try:
         st = os.stat(path)
-        stamp = (st.st_mtime_ns, st.st_size)
+        return (st.st_mtime_ns, st.st_size)
     except OSError:
-        stamp = None
+        return None
+
+
+def load_user_rules():
+    """Run the rules files, and run them again whenever you save a change to one of them.
+
+    Two files can be used, in this order, so that yours always has the last word:
+      1. the shared rules (only when sharing through git is enabled): ~/.config/nerd-natter/shared/
+      2. your own local rules: ~/.config/nerd-natter/user-rules.py (create it with: nn-ctl rules)
+    They run inside this file, so they can change the lists above directly, for example
+        FIXES["pseudo"] = "sudo"          TERMINALS.add("my-terminal")
+        SHELL.append(("hash tag", "#", "next"))
+    Edits apply the next time you dictate, no restart needed. A mistake in a file
+    leaves the other rules working.
+    """
+    shared, local = _shared_rules_path(), _rules_path()
+    paths = [p for p in (shared, local) if p]
+    stamps = tuple(_stamp(p) for p in paths)
     first = not _rules_seen["checked"]
-    if not first and stamp == _rules_seen["stamp"]:
+    if not first and stamps == _rules_seen["stamp"]:
         return                      # nothing changed
+    old = _rules_seen["stamp"] if isinstance(_rules_seen["stamp"], tuple) else ()
     if first:
         _rules_seen["builtin"] = _remember_builtin()
     else:
-        _restore_builtin()          # forget the old version of your rules before reading the new one
-    _rules_seen.update(checked=True, stamp=stamp)
-    if stamp is None:
-        if not first:
-            log("your rules file is gone, using the built-in rules")
-        return
-    try:
-        with open(path) as f:
-            exec(compile(f.read(), path, "exec"), globals())
-        log("%s your rules from %s" % ("loaded" if first else "reloaded", path))
-    except Exception as e:      # a typo in your file must never stop dictation
-        _restore_builtin()
-        log("could not use %s: %s (the built-in rules are still working)" % (path, e))
+        _restore_builtin()          # forget the old version of your rules before reading the new ones
+    _rules_seen.update(checked=True, stamp=stamps)
+    for i, (path, stamp) in enumerate(zip(paths, stamps)):
+        shared_one = path == shared
+        if stamp is None:
+            if not first and len(old) == len(paths) and old[i] is not None:
+                log("the %s is gone, using the other rules" % ("shared rules file" if shared_one else "your rules file"))
+            continue
+        before = _remember_builtin()
+        try:
+            with open(path) as f:
+                exec(compile(f.read(), path, "exec"), globals())
+            log("%s %s from %s" % ("loaded" if first else "reloaded",
+                                   "the shared rules" if shared_one else "your rules", path))
+        except Exception as e:      # a typo in your file must never stop dictation
+            _restore(before)
+            log("could not use %s: %s (the other rules are still working)" % (path, e))
 
 
 load_user_rules()

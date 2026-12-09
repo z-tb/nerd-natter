@@ -44,7 +44,19 @@
             "sections": [
                 "paths",
                 "behavior",
+                "sharing",
                 "advanced"
+            ]
+        },
+        "sharing": {
+            "type": "section",
+            "title": "Shared rules",
+            "keys": [
+                "rules-git",
+                "rules-repo",
+                "rules-branch",
+                "rules-file",
+                "rules-key"
             ]
         },
         "advanced": {
@@ -180,12 +192,47 @@
         "description": "Speech model folder",
         "tooltip": "The speech model is the large set of files that lets your computer understand your voice. Choose the folder that holds it, the one with folders named am, conf and graph inside. If this is empty, the folder ~/.local/share/vosk-models/vosk-model-en-us-0.22 is used. If the model is on an external drive, make sure the drive is connected before you start."
     },
+    "rules-git": {
+        "type": "switch",
+        "default": false,
+        "description": "Enable shared rules (git)",
+        "tooltip": "Keep a second set of typing rules in a git repository (GitHub, GitLab or any git server) so several computers can use the same rules. It adds a Shared rules tab to Edit rules, with Pull and Push buttons. Your local rules are never shared and always have the last word. Press 'Apply changes now' to use the new choice."
+    },
+    "rules-repo": {
+        "type": "entry",
+        "default": "",
+        "dependency": "rules-git",
+        "description": "Repository",
+        "tooltip": "The git address of the repository, for example git@github.com:you/rules.git or git@gitlab.example.com:team/rules.git. Use an ssh address for a private repository. Pushing to a public repository publishes your rules."
+    },
+    "rules-branch": {
+        "type": "entry",
+        "default": "",
+        "dependency": "rules-git",
+        "description": "Branch",
+        "tooltip": "Which branch to use. Leave it empty to use the repository's own default branch. A branch that does not exist yet is created by your first Push, so you can keep a separate set, for example 'work'."
+    },
+    "rules-file": {
+        "type": "entry",
+        "default": "user-rules.py",
+        "dependency": "rules-git",
+        "description": "File in the repository",
+        "tooltip": "The name of the rules file inside the repository. Normally user-rules.py. It must be inside the repository, not a path elsewhere on your computer."
+    },
+    "rules-key": {
+        "type": "filechooser",
+        "default": "",
+        "select-dir": false,
+        "dependency": "rules-git",
+        "description": "SSH key file (optional)",
+        "tooltip": "Leave this empty to use your normal ssh setup (~/.ssh/config and your keys). Choose a private key file here to use only that key for this repository. Nerd Natter never changes your ssh settings. The first time you connect to a new server, run ssh -T git@thatserver once in a terminal and answer yes."
+    },
     "nn-config": {
         "type": "filechooser",
         "default": "",
         "select-dir": false,
         "description": "Replace the built-in typing rules (advanced, leave empty)",
-        "tooltip": "Normally you want this empty. This option chooses which file the built-in typing rules are read from, such as turning \"comma\" into a comma and using symbols like a slash in a terminal. If you point it at your own copy, Nerd Natter stops using the rules that come with it, so you will not get fixes and new features when you update.\n\nIf you want to change the typing rules, the best way is to make your changes in ~/.config/nerd-natter/user-rules.py. Right-click the tray icon and choose \"Edit my own rules\" to open it (it is created for you the first time). Your changes are kept when you update and apply the next time you speak."
+        "tooltip": "Normally you want this empty. This option chooses which file the built-in typing rules are read from, such as turning \"comma\" into a comma and using symbols like a slash in a terminal. If you point it at your own copy, Nerd Natter stops using the rules that come with it, so you will not get fixes and new features when you update.\n\nIf you want to change the typing rules, the best way is to make your changes in ~/.config/nerd-natter/user-rules.py. Right-click the tray icon, choose \"Edit rules...\" and use the Local rules tab (the file is created for you the first time). Your changes are kept when you update and apply the next time you speak."
     },
     "nn-args": {
         "type": "entry",

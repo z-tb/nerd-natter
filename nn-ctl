@@ -17,6 +17,8 @@
 #   status       what is running        test   ping the server       check  verify the setup
 #   config       show every setting in effect           get KEY      print one setting
 #   set KEY VAL  save a setting to config.env           version      print the release number
+#   rules [FILE] create your own rules file (kept when updating) and print its path
+#   rules-sync test|pull|push|status|check FILE|reset --yes   share the rules through git
 #   patch        check that the patches fit your nerd-dictation (changes nothing)
 #   set-mode auto|command|text   remember the typing mode and use it right now
 #   install-applet   add the panel applet, icons and menu entry     uninstall-applet  remove them
@@ -52,6 +54,11 @@ declare -A CFG=(
     [NN_ARGS]="--numbers-as-digits --config /home/appuser/nn-config.py"
     [NN_DEFAULT_MODE]=auto        # auto = follow the window; command = always terminal commands; text = always normal text
     [NN_LIVE]=0                   # 1 = type partial results while speaking (flickers)
+    [NN_RULES_GIT]=0              # 1 = also use the shared rules kept in a git repository (see rules-sync)
+    [NN_RULES_REPO]=              # the git address of the shared rules, e.g. git@github.com:you/rules.git
+    [NN_RULES_BRANCH]=            # the branch to use; empty = the repository's own default branch
+    [NN_RULES_FILE]=user-rules.py # the rules file inside the repository
+    [NN_RULES_KEY]=               # ssh key file for the repository; empty = your normal ssh setup
     [NN_REMAP_KEY]=               # F13 = while running, the key sends F13 so other programs (VS Code) ignore it
     [NN_KEYCODES]=135             # 135 = Menu key
     [BEEP_LEAD]=0.35               # seconds the start beep gets before the mic opens (0 = none)
@@ -150,6 +157,7 @@ container_docker() {
         -e "ND_BEGIN_ARGS=${CFG[NN_ARGS]}"
         -e "NN_LIVE=${CFG[NN_LIVE]}" -e "NN_DEFAULT_MODE=${CFG[NN_DEFAULT_MODE]}"
         -e "NN_BEEP_LEAD=${CFG[BEEP_LEAD]}"
+        -e "NN_RULES_GIT=${CFG[NN_RULES_GIT]}" -e "NN_RULES_FILE=${CFG[NN_RULES_FILE]}"
         --network none -e NN_SOCKET=/run/nn/control.sock
         -v "$sock:/tmp/pulse.sock" -e PULSE_SERVER=unix:/tmp/pulse.sock)
     [ -f "$cookie" ] && args+=(-v "$cookie:/home/appuser/.config/pulse/cookie:ro")
@@ -175,7 +183,7 @@ container_venv() {
     fi
     ND_SCRIPT="${CFG[NERD_DIR]}/nerd-dictation" ND_BEGIN_ARGS="$begin" \
     NN_STATE_DIR="$STATE_DIR" NN_SOCKET="$STATE_DIR/control.sock" NN_LIVE="${CFG[NN_LIVE]}" NN_DEFAULT_MODE="${CFG[NN_DEFAULT_MODE]}" \
-    NN_BEEP_LEAD="${CFG[BEEP_LEAD]}" NN_TMP="$STATE_DIR/patched" ND_COOKIE="$STATE_DIR/nd.cookie" \
+    NN_BEEP_LEAD="${CFG[BEEP_LEAD]}" NN_RULES_GIT="${CFG[NN_RULES_GIT]}" NN_RULES_FILE="${CFG[NN_RULES_FILE]}" NN_TMP="$STATE_DIR/patched" ND_COOKIE="$STATE_DIR/nd.cookie" \
         setsid nohup "${CFG[VENV_DIR]}/bin/python" "$P/nn_server.py" >>"$STATE_DIR/server.log" 2>&1 </dev/null &
     echo $! > "$STATE_DIR/server.pid"
 }
@@ -244,7 +252,7 @@ case "${1:-}" in
                  # shellcheck disable=SC2086
                  exec python3 "$P/nn_watch.py" ${CFG[WATCH_ARGS]} ;;
     unwatch)     stop_watcher ;;
-    rules)       rf="${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter/user-rules.py"
+    rules)       rf="${2:-${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter/user-rules.py}"   # or a file you name
                  if [ ! -f "$rf" ]; then
                      mkdir -p "$(dirname "$rf")"
                      cat > "$rf" <<'RULES'
@@ -289,6 +297,11 @@ case "${1:-}" in
 RULES
                  fi
                  echo "$rf" ;;
+    rules-sync)  # share the rules through git: test, pull, push, status, check FILE, reset --yes
+                 shift
+                 NN_CTL="$HERE/nn-ctl" NN_RULES_REPO="${CFG[NN_RULES_REPO]}" NN_RULES_BRANCH="${CFG[NN_RULES_BRANCH]}" \
+                 NN_RULES_FILE="${CFG[NN_RULES_FILE]}" NN_RULES_KEY="${CFG[NN_RULES_KEY]}" \
+                     exec python3 "$P/rules_sync.py" "$@" ;;
     patch)       # try the patches on your nerd-dictation (a copy: your folder is never changed)
                  [ -f "${CFG[NERD_DIR]}/nerd-dictation" ] || die "nerd-dictation was not found at ${CFG[NERD_DIR]}/nerd-dictation"
                  ND_SCRIPT="${CFG[NERD_DIR]}/nerd-dictation" NN_TMP="$STATE_DIR/patched" \
@@ -305,7 +318,7 @@ RULES
                  printf '%s' "$text" > "$STATE_DIR/mode.tmp.$$" && mv -f "$STATE_DIR/mode.tmp.$$" "$STATE_DIR/mode"   # in one step: never half written
                  true ;;
     install-applet)
-                 chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py" 2>/dev/null   # only you can run the scripts
+                 chmod 700 "$HERE/nn-ctl" "$HERE/install.sh" "$HERE/nn_watch.py" "$HERE/rules_sync.py" 2>/dev/null   # only you can run the scripts
                  "$0" sync-version >/dev/null 2>&1
                  apps="$HOME/.local/share/cinnamon/applets"; icons="$HOME/.local/share/icons/hicolor"
                  launchers="$HOME/.local/share/applications"; conf="${XDG_CONFIG_HOME:-$HOME/.config}/nerd-natter"

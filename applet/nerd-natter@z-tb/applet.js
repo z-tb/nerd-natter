@@ -61,6 +61,8 @@ class NnApplet extends Applet.IconApplet {
         this.settings = new Settings.AppletSettings(this, metadata.uuid, instanceId);
         for (let [key, prop] of [['model-dir', 'modelDir'], ['nerd-dir', 'nerdDir'], ['run-mode', 'runMode'],
                                  ['nn-config', 'nnConfig'], ['nn-args', 'nnArgs'],
+                                 ['rules-git', 'rulesGit'], ['rules-repo', 'rulesRepo'], ['rules-branch', 'rulesBranch'],
+                                 ['rules-file', 'rulesFile'], ['rules-key', 'rulesKey'],
                                  ['live-text', 'liveText'], ['remap-key', 'remapKey'], ['keycodes', 'keycodes'],
                                  ['beep-lead-ms', 'beepLeadMs'], ['release-delay-ms', 'releaseDelayMs']])
             this.settings.bind(key, prop, this._queueConfigWrite.bind(this));
@@ -125,8 +127,7 @@ class NnApplet extends Applet.IconApplet {
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         this._addItem('View service log', () => this._logs());
         this._addItem('View key watcher log', () => this._logs('watcher'));
-        this._addItem('Help and website', () => Util.spawn(['python3', this.metadata.path + '/about.py']));
-        this._addItem('Edit my own rules (kept when updating)', () => this._editRules());
+        this._addItem('Edit rules...', () => this._editRules());
         // Cinnamon adds About, Configure and Remove itself, from metadata.json
     }
 
@@ -329,6 +330,13 @@ class NnApplet extends Applet.IconApplet {
         // removes the line (null), so an old value cannot linger in config.env.
         let rules = this._fsPath(this.nnConfig);
         managed.NN_CONFIG = (rules && rules !== dir + '/nn-config.py') ? rules : null;
+        // Shared rules (git). An empty field removes its line, so nn-ctl uses its default.
+        managed.NN_RULES_GIT = this.rulesGit ? '1' : '0';
+        managed.NN_RULES_REPO = (this.rulesRepo || '').trim() || null;
+        managed.NN_RULES_BRANCH = (this.rulesBranch || '').trim() || null;
+        let rulesFile = (this.rulesFile || '').trim();
+        managed.NN_RULES_FILE = (rulesFile && rulesFile !== 'user-rules.py') ? rulesFile : null;
+        managed.NN_RULES_KEY = this._fsPath(this.rulesKey) || null;
 
         let path = this._configPath();
         let lines = [];
@@ -493,6 +501,11 @@ class NnApplet extends Applet.IconApplet {
         put('modelDir', cfg.MODEL_DIR);
         // nn-ctl reports the default path when the setting is empty: show that as empty
         put('nnConfig', cfg.NN_CONFIG === cfg.PROJECT_DIR + '/nn-config.py' ? '' : cfg.NN_CONFIG);
+        put('rulesGit', cfg.NN_RULES_GIT === '1');
+        put('rulesRepo', cfg.NN_RULES_REPO || '');
+        put('rulesBranch', cfg.NN_RULES_BRANCH || '');
+        put('rulesFile', cfg.NN_RULES_FILE || 'user-rules.py');
+        put('rulesKey', cfg.NN_RULES_KEY || '');
         put('runMode', cfg.RUN_MODE);
         put('nnArgs', cfg.NN_ARGS);
         put('keycodes', cfg.NN_KEYCODES);
@@ -531,28 +544,32 @@ class NnApplet extends Applet.IconApplet {
             Main.notifyError('Nerd Natter', 'No terminal found. Run in a terminal: ' + dir + '/nn-ctl logs');
     }
 
-    // Opens ~/.config/nerd-natter/user-rules.py, creating it with examples the first time
+    // The Edit rules window: your local rules and, when sharing is enabled, the shared ones (git).
+    // It creates your local rules file with examples the first time.
     _editRules() {
         let dir = this._projectDir();
         if (!dir)
             return;
+        // Run it ourselves (not Util.spawn) so that if the window cannot start, you are told why
         try {
             let proc = new Gio.Subprocess({
-                argv: ['bash', dir + '/nn-ctl', 'rules'],
-                flags: Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
+                argv: ['python3', this.metadata.path + '/rules-editor.py', '--ctl', dir + '/nn-ctl'],
+                flags: Gio.SubprocessFlags.STDERR_PIPE
             });
             proc.init(null);
             proc.communicate_utf8_async(null, null, (p, res) => {
-                let out = '';
-                try { [, out] = p.communicate_utf8_finish(res); } catch (e) { out = ''; }
-                let path = (out || '').trim();
-                if (p.get_successful() && path)
-                    Util.spawn(['xdg-open', path]);
-                else
-                    Main.notifyError('Nerd Natter', 'Could not open your rules file.');
+                let err = '';
+                try { [, , err] = p.communicate_utf8_finish(res); } catch (e) { err = String(e); }
+                if (!p.get_successful()) {
+                    let lines = (err || '').trim().split('\n').filter(l => l.trim());
+                    Main.notifyError('Nerd Natter',
+                        'The rules window could not start: ' + (lines.slice(-3).join(' ') || 'no message') +
+                        '  (To see everything, run in a terminal: python3 ' + this.metadata.path +
+                        '/rules-editor.py --ctl ' + dir + '/nn-ctl)');
+                }
             });
         } catch (e) {
-            Main.notifyError('Nerd Natter', 'Cannot run nn-ctl in ' + dir + ': ' + e);
+            Main.notifyError('Nerd Natter', 'Cannot open the rules window: ' + e);
         }
     }
 

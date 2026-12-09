@@ -147,7 +147,7 @@ nothing to license. `python3 tools/make-sounds.py` makes them again (Gentle is t
 recording).
 
 **Right-click the icon** for a hands-free switch, a reminder tick, Start, Stop and Restart
-service, Rebuild image and restart, the service and key watcher logs, Help and website, Edit my own rules, and
+service, Rebuild image and restart, the service and key watcher logs, Edit rules..., and
 Cinnamon's own About, Configure and Remove.
 
 
@@ -233,7 +233,7 @@ now`. It also works in command mode. You can say "caps on" on its own and keep t
 carries on from one phrase to the next until you say "caps off". It always ends when you let go
 of the talk key (or stop hands-free), so it can never stay on by accident. Say "literal caps on"
 to type the words themselves. To use other words, add lines like `CAPS["on"] = "shout"` and
-`CAPS["off"] = "calm"` to your own rules file (right-click the icon, "Edit my own rules").
+`CAPS["off"] = "calm"` to your own rules file (right-click the icon, "Edit rules...", Local rules tab).
 
 **In a terminal,** it switches to command mode:
 
@@ -269,10 +269,10 @@ The service log says which mode each window was typed in. To try the rules witho
     python3 nn-config.py "ls slash e t c"
 
 **Your own rules, kept across updates.** Edit `nn-config.py` only if you want to change the
-project itself. For your own changes, right-click the panel icon and choose "Edit my own rules"
-(or run `./nn-ctl rules`). That opens `~/.config/nerd-natter/user-rules.py`, created with
-commented examples the first time. It is plain Python that runs inside `nn-config.py`, so it
-can change the lists directly:
+project itself. For your own changes, right-click the panel icon and choose "Edit rules..."
+(or run `./nn-ctl rules` to create the file and print where it is). The Local rules tab is
+`~/.config/nerd-natter/user-rules.py`, created with commented examples the first time. It is
+plain Python that runs inside `nn-config.py`, so it can change the lists directly:
 
     FIXES["pseudo"] = "sudo"                        # a word Vosk keeps mishearing
     SHELL.append(("back tick", "`", "both"))        # a new spoken symbol
@@ -282,7 +282,48 @@ can change the lists directly:
 Your edits apply the next time you dictate, no restart needed. This file is never overwritten
 by an update. If it has a mistake, the service log says so and the built-in rules keep working.
 (Docker mode attaches the `~/.config/nerd-natter` folder to the container, so it sees the
-file too.)
+file too.) The Save button checks the file for mistakes first and will not save a broken one.
+
+### Sharing rules between computers (git)
+
+If you use Nerd Natter on more than one computer, you can keep a second set of rules in a git
+repository (GitHub, GitLab or any git server) and use the same rules everywhere. Your local rules
+are never shared, and they always have the last word, so a tweak for one computer stays on it.
+The order is: built-in rules, then the shared rules, then your local rules.
+
+1. In Configure, on the Setup page, turn on **Enable shared rules (git)** and fill in the
+   **Repository** (for example `git@github.com:you/rules.git`). The other boxes are optional:
+   **Branch** (empty means the repository's own default branch, a new name is created by your
+   first Push), **File in repository** (default `user-rules.py`) and **SSH key file** (empty uses
+   your normal ssh setup). Press "Apply changes now".
+2. Right-click the icon and choose **Edit rules...**. A **Shared rules (git)** tab appears next to
+   the Local one, with these buttons:
+   - **Pull** gets the newest shared rules. It never overwrites changes you have not pushed.
+   - **Push** sends your changes. It merges with newer shared rules first, and will not send a
+     file with a mistake in it. If the repository is empty, the first Push creates a starter file.
+   - **Test connection** checks that this computer can read (and write to) the repository.
+   - **Discard my changes** throws away your unpushed changes and uses the server's version.
+   - **Save** and **Open in my editor** work on whichever tab is showing.
+   - **Dark colours** (bottom right) switches the syntax colours to ones made for a dark
+     background. It starts from your desktop theme, and once you click it your choice is
+     remembered.
+3. The line at the bottom says what is happening: a green tick when it worked, a yellow warning
+   when you need to do something (for example Push your changes before pulling), and a red cross
+   when it failed, with the reason in plain words. "Details" shows what git itself said.
+
+How it works: the git work runs on your computer (never in the container, which has no network)
+and keeps a copy of the repository in `~/.config/nerd-natter/shared/`. It uses your own ssh
+setup, so nothing is stored by Nerd Natter, and a private repository only needs an ssh address.
+The first time you connect to a new server, run `ssh -T git@thatserver` once in a terminal and
+answer yes. If two computers change the same lines, Push stops without sending anything and keeps
+a copy of your version in `~/.config/nerd-natter/shared-rules-yours.py`. Use Discard my changes to
+take the server's version, then add your edits again. If a `shared` folder is already there and is
+not a git copy, the window asks whether to move it aside. It is only renamed (`shared.old-` and the
+date), never deleted. Everything the buttons do is also available as
+`./nn-ctl rules-sync test|pull|push|status|reset --yes|move-aside --yes`.
+
+Only share rules with a repository you control, because the shared file decides what is typed.
+Pushing to a public repository publishes your rules.
 
 A phrase that is only "the" is thrown away, because that is usually a click or beep heard as
 a word. Empty `DROP_ALONE` in the file to turn that off.
@@ -404,9 +445,10 @@ patch is not applied. Run `make patch` to check whether they fit your copy; it c
 | `patches/` | the two diffs applied to a copy of nerd-dictation at start-up |
 | `tools/make-sounds.py` | makes the built-in sound styles |
 | `nn_watch.py` | watches the push-to-talk key (always on your computer) |
+| `rules_sync.py` | shares your typing rules through git (run by `nn-ctl rules-sync`, always on your computer) |
 | `nn-config.py` | typing rules |
 | `Dockerfile` | builds the Docker image (nerd-dictation and the model are attached when it starts, not built in) |
-| `applet/` | the Cinnamon applet (settings, icons, sounds) |
+| `applet/` | the Cinnamon applet (settings, icons, sounds, and `rules-editor.py`, the Edit rules window) |
 | `icons/`, `assets/` | the application icon and logo |
 | `Makefile` | the same actions as nn-ctl |
 
